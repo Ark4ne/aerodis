@@ -1,0 +1,43 @@
+services:
+  dev:
+    build:
+      context: .
+      dockerfile: docker/dev/Dockerfile
+    volumes:
+      - .:/app
+      - go-mod-cache:/go/pkg/mod
+      - go-build-cache:/root/.cache/go-build
+      # Pour testcontainers-go : permet à Go de lancer des containers
+      - /var/run/docker.sock:/var/run/docker.sock
+    working_dir: /app
+    # Pas de CGO_ENABLED=0 sur le service dev : `go test -race` (utilisé par
+    # `make test` et `make cover`) exige CGO. Le build statique de prod avec
+    # CGO_ENABLED=0 sera géré par l'image dédiée en EPIC 08.
+
+  aerospike:
+    image: aerospike/aerospike-server:latest
+    ports:
+      - "40300:3000"
+    volumes:
+      - ./test/aerospike.conf:/etc/aerospike/aerospike.conf
+    healthcheck:
+      test: ["CMD", "asinfo", "-v", "build"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  aerodis:
+    build:
+      context: .
+      dockerfile: Dockerfile  # le vrai, à créer en EPIC 08
+    ports:
+      - "40379:6379"
+      - "40121:9121"
+    depends_on:
+      aerospike:
+        condition: service_healthy
+    profiles: ["run"]  # ne démarre que si on le demande explicitement
+
+volumes:
+  go-mod-cache:
+  go-build-cache:

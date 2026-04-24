@@ -1,0 +1,43 @@
+# Configuration d'exemple Aerodis.
+# Tous les champs peuvent être surchargés par variables d'env AERODIS_*.
+# Ex: AERODIS_AEROSPIKE_NAMESPACE=reddlx
+# Le schéma final sera figé en EPIC 01 (US-01.1).
+
+server:
+  bind: "0.0.0.0"
+  port: 6379
+  max_connections: 10000
+  read_timeout: 5s
+  write_timeout: 5s
+  shutdown_timeout: 30s
+
+aerospike:
+  hosts:
+    - host: "127.0.0.1"
+      port: 3000
+  namespace: "reddlx"
+  default_set: "kv"
+  auth:
+    user: ""
+    password: ""
+  timeouts:
+    connect: 1s
+    read: 500ms
+    write: 500ms
+  pool:
+    max_connections_per_node: 300
+    min_connections_per_node: 10
+
+keymap:
+  strategy: "prefix_split"  # "flat" | "prefix_split"
+  separator: ":"
+  fallback_set: "kv"
+
+logging:
+  level: "info"    # debug | info | warn | error
+  format: "json"   # text | json
+
+metrics:
+  enabled: true
+  bind: "127.0.0.1"
+  port: 9121

@@ -1,1 +1,14 @@
-.idea
+bin/
+dist/
+*.log
+.env
+coverage.out
+coverage.html
+.go/
+
+# IDE
+.idea/
+.vscode/
+
+# OS
+.DS_Store

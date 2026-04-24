@@ -4,9 +4,11 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project status
 
-Greenfield. The repo currently contains only `README.md` and `docs/EPIC-*.md` — no Go code, no `go.mod`, no Makefile yet. EPIC 00 (`docs/EPIC-00-foundation.md`) is what bootstraps the actual project skeleton. Before running build/test commands, check whether the corresponding EPIC has been implemented.
+EPIC 00 has landed (squelette repo, Makefile, CI, `internal/logging`). See `ROAD.md` for live progress against every EPIC/US — update it when you close a story. Subsequent EPICs remain to be implemented; `docs/EPIC-XX-*.md` is the spec for each.
 
-Planning docs are written in **French**. Follow suit in new docs/comments/commit messages.
+The `run` function in `cmd/aerodis/main.go` is still a placeholder — it logs a banner and waits for SIGINT. It will be replaced by `server.Run(ctx, cfg)` starting in EPIC 01.
+
+Planning docs, commits, and comments are written in **French**. Follow suit.
 
 ## What this is
 
