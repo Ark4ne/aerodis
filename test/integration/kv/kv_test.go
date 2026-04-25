@@ -84,8 +84,20 @@ func start() {
 
 	registry := commands.NewRegistry()
 	tracker := commands.NewTracker()
+	stats := commands.NewStats("integration-test")
 	(&commands.Meta{ServerName: "aerodis-it", Version: "test", Tracker: tracker}).Register(registry)
 	(&commands.KV{Aero: client, Translator: translator, Logger: logger}).Register(registry)
+	(&commands.Ops{
+		Aero:       client,
+		Tracker:    tracker,
+		Stats:      stats,
+		Version:    "test",
+		Mode:       "standalone",
+		Role:       "master",
+		Port:       0,
+		MaxClients: 100,
+		Namespace:  testNamespace,
+	}).Register(registry)
 
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -100,6 +112,7 @@ func start() {
 		Logger:   logger,
 		Registry: registry,
 		Tracker:  tracker,
+		Stats:    stats,
 		Listener: ln,
 	}
 
@@ -179,17 +192,22 @@ func TestKV_Set_BinarySafe(t *testing.T) {
 
 func TestKV_Set_EX(t *testing.T) {
 	c := newGoRedis(t)
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
 
-	// EX 1s : juste après écriture la clé existe, après 1.5s elle a expiré.
-	require.Equal(t, "OK", c.Set(ctx, "ttl:1", "fugace", time.Second).Val())
-	got, err := c.Get(ctx, "ttl:1").Result()
+	// Clé unique pour éviter les courses entre runs.
+	key := "ttl:" + strconv.FormatInt(time.Now().UnixNano(), 36)
+
+	// EX 2s : juste après écriture la clé existe, après 3s elle a expiré.
+	// Marge volontairement large : Aerospike + go-redis arrondissent à la seconde
+	// près, donc EX 1s+sleep 1.5s laisse une fenêtre flake.
+	require.Equal(t, "OK", c.Set(ctx, key, "fugace", 2*time.Second).Val())
+	got, err := c.Get(ctx, key).Result()
 	require.NoError(t, err)
 	require.Equal(t, "fugace", got)
 
-	time.Sleep(1500 * time.Millisecond)
-	_, err = c.Get(ctx, "ttl:1").Result()
+	time.Sleep(3 * time.Second)
+	_, err = c.Get(ctx, key).Result()
 	require.ErrorIs(t, err, redis.Nil)
 }
 
@@ -263,6 +281,67 @@ func TestKV_Del_Multi(t *testing.T) {
 
 	// "del:c" toujours là
 	require.Equal(t, "x", c.Get(ctx, "del:c").Val())
+}
+
+func TestOps_Info(t *testing.T) {
+	c := newGoRedis(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+
+	out, err := c.Info(ctx).Result()
+	require.NoError(t, err)
+	for _, want := range []string{
+		"# Server",
+		"redis_version:",
+		"# Clients",
+		"connected_clients:",
+		"# Stats",
+		"total_connections_received:",
+	} {
+		require.Containsf(t, out, want, "INFO doit contenir %q", want)
+	}
+}
+
+func TestOps_Info_Section(t *testing.T) {
+	c := newGoRedis(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+
+	out, err := c.Info(ctx, "server").Result()
+	require.NoError(t, err)
+	require.Contains(t, out, "redis_version:")
+	require.NotContains(t, out, "# Clients")
+}
+
+func TestOps_DBSize(t *testing.T) {
+	c := newGoRedis(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+
+	n, err := c.DBSize(ctx).Result()
+	require.NoError(t, err)
+	require.GreaterOrEqual(t, n, int64(0))
+}
+
+func TestOps_ConfigGet(t *testing.T) {
+	c := newGoRedis(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+
+	res, err := c.ConfigGet(ctx, "maxmemory*").Result()
+	require.NoError(t, err)
+	require.Equal(t, "0", res["maxmemory"])
+	require.Equal(t, "noeviction", res["maxmemory-policy"])
+}
+
+func TestOps_ConfigSet_NotSupported(t *testing.T) {
+	c := newGoRedis(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+
+	_, err := c.ConfigSet(ctx, "maxmemory", "100mb").Result()
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "not supported")
 }
 
 func TestKV_PHPRedisFlow(t *testing.T) {

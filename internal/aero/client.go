@@ -22,6 +22,7 @@ type Client interface {
 	Touch(ctx context.Context, ns, set, key string, ttl time.Duration) error
 	Operate(ctx context.Context, ns, set, key string, ops ...Op) (*Record, error)
 	Ping(ctx context.Context) error
+	NamespaceObjects(ctx context.Context, ns string) (int64, error)
 	Close() error
 }
 
@@ -371,6 +372,75 @@ func (c *client) Operate(ctx context.Context, ns, set, key string, ops ...Op) (*
 		return nil, ErrKeyNotFound
 	}
 	return toRecord(record)
+}
+
+// NamespaceObjects retourne le nombre d'objets actuellement stockés dans
+// le namespace Aerospike donné via la commande info "namespace/<ns>".
+// Utilisé par DBSIZE (cf. EPIC-04 US-04.5).
+func (c *client) NamespaceObjects(ctx context.Context, ns string) (int64, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+	if !c.native.IsConnected() {
+		return 0, ErrTimeout
+	}
+	nodes := c.native.GetNodes()
+	if len(nodes) == 0 {
+		return 0, errors.New("aero: aucun noeud disponible")
+	}
+	cmd := "namespace/" + ns
+	info, aerr := nodes[0].RequestInfo(c.infoPolicyFor(ctx), cmd)
+	if aerr != nil {
+		return 0, translateError(aerr)
+	}
+	raw, ok := info[cmd]
+	if !ok {
+		return 0, fmt.Errorf("aero: réponse INFO sans %q", cmd)
+	}
+	return parseObjects(raw), nil
+}
+
+// parseObjects extrait le champ objects=<N> d'une réponse INFO Aerospike au
+// format "key=val;key=val;..." ; renvoie 0 si le champ est absent ou non-numérique.
+func parseObjects(raw string) int64 {
+	for _, part := range splitFields(raw) {
+		eq := indexByte(part, '=')
+		if eq < 0 {
+			continue
+		}
+		if part[:eq] == "objects" {
+			n, err := strconv.ParseInt(part[eq+1:], 10, 64)
+			if err != nil {
+				return 0
+			}
+			return n
+		}
+	}
+	return 0
+}
+
+func splitFields(s string) []string {
+	out := make([]string, 0, 8)
+	start := 0
+	for i := 0; i < len(s); i++ {
+		if s[i] == ';' {
+			out = append(out, s[start:i])
+			start = i + 1
+		}
+	}
+	if start < len(s) {
+		out = append(out, s[start:])
+	}
+	return out
+}
+
+func indexByte(s string, b byte) int {
+	for i := 0; i < len(s); i++ {
+		if s[i] == b {
+			return i
+		}
+	}
+	return -1
 }
 
 // Ping implémente Client : RequestInfo trivial sur un noeud quelconque.

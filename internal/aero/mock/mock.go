@@ -19,18 +19,19 @@ import (
 // appel non prévu par le test. Le compteur *Calls permet des assertions
 // de volume simples.
 type Client struct {
-	GetFunc         func(ctx context.Context, ns, set, key string) (*aero.Record, error)
-	PutFunc         func(ctx context.Context, ns, set, key string, value []byte, opts aero.WriteOptions) error
-	ExistsFunc      func(ctx context.Context, ns, set, key string) (bool, error)
-	ExistsMultiFunc func(ctx context.Context, keys []aero.BatchKey) ([]bool, error)
-	DeleteFunc      func(ctx context.Context, ns, set, key string) (bool, error)
-	TouchFunc       func(ctx context.Context, ns, set, key string, ttl time.Duration) error
-	OperateFunc     func(ctx context.Context, ns, set, key string, ops ...aero.Op) (*aero.Record, error)
-	PingFunc        func(ctx context.Context) error
-	CloseFunc       func() error
+	GetFunc              func(ctx context.Context, ns, set, key string) (*aero.Record, error)
+	PutFunc              func(ctx context.Context, ns, set, key string, value []byte, opts aero.WriteOptions) error
+	ExistsFunc           func(ctx context.Context, ns, set, key string) (bool, error)
+	ExistsMultiFunc      func(ctx context.Context, keys []aero.BatchKey) ([]bool, error)
+	DeleteFunc           func(ctx context.Context, ns, set, key string) (bool, error)
+	TouchFunc            func(ctx context.Context, ns, set, key string, ttl time.Duration) error
+	OperateFunc          func(ctx context.Context, ns, set, key string, ops ...aero.Op) (*aero.Record, error)
+	PingFunc             func(ctx context.Context) error
+	NamespaceObjectsFunc func(ctx context.Context, ns string) (int64, error)
+	CloseFunc            func() error
 
 	Calls struct {
-		Get, Put, Exists, ExistsMulti, Delete, Touch, Operate, Ping, Close int
+		Get, Put, Exists, ExistsMulti, Delete, Touch, Operate, Ping, NamespaceObjects, Close int
 	}
 }
 
@@ -62,8 +63,9 @@ func New() *Client {
 		OperateFunc: func(context.Context, string, string, string, ...aero.Op) (*aero.Record, error) {
 			return nil, aero.ErrKeyNotFound
 		},
-		PingFunc:  func(context.Context) error { return nil },
-		CloseFunc: func() error { return nil },
+		PingFunc:             func(context.Context) error { return nil },
+		NamespaceObjectsFunc: func(context.Context, string) (int64, error) { return 0, nil },
+		CloseFunc:            func() error { return nil },
 	}
 }
 
@@ -137,6 +139,15 @@ func (m *Client) Ping(ctx context.Context) error {
 		return errUnexpectedCall
 	}
 	return m.PingFunc(ctx)
+}
+
+// NamespaceObjects implémente aero.Client.
+func (m *Client) NamespaceObjects(ctx context.Context, ns string) (int64, error) {
+	m.Calls.NamespaceObjects++
+	if m.NamespaceObjectsFunc == nil {
+		return 0, errUnexpectedCall
+	}
+	return m.NamespaceObjectsFunc(ctx, ns)
 }
 
 // Close implémente aero.Client.

@@ -17,6 +17,7 @@ import (
 	"github.com/tidwall/redcon"
 
 	"github.com/ark4ne/aerodis/internal/commands"
+	"github.com/ark4ne/aerodis/internal/metrics"
 )
 
 // Server est le listener RESP. La construction passe par les champs publics
@@ -27,6 +28,10 @@ type Server struct {
 	Logger   *slog.Logger
 	Registry *commands.Registry
 	Tracker  *commands.Tracker
+
+	// Stats, optionnel : compteurs cumulés (total_connections, ...) lus par
+	// la commande INFO. Si nil, l'observation est désactivée côté Stats.
+	Stats *commands.Stats
 
 	// Listener optionnel : si fourni, Run l'utilise tel quel (utile en test
 	// pour saisir le port effectif). Sinon, un net.Listen sur Addr est créé.
@@ -85,12 +90,19 @@ func (s *Server) Run(ctx context.Context, shutdownTimeout time.Duration) error {
 	accept := func(c redcon.Conn) bool {
 		// Pendant un shutdown, refuse les nouvelles connexions.
 		if ctx.Err() != nil {
+			if s.Stats != nil {
+				s.Stats.ConnectionRejected()
+			}
 			return false
 		}
 		state := commands.NewConnState(c.RemoteAddr())
 		c.SetContext(state)
 		s.Tracker.Add(state)
 		activeConns.Add(1)
+		if s.Stats != nil {
+			s.Stats.ConnectionAccepted()
+		}
+		metrics.ConnectionAccepted()
 		return true
 	}
 
@@ -100,6 +112,7 @@ func (s *Server) Run(ctx context.Context, shutdownTimeout time.Duration) error {
 		}
 		activeConns.Add(-1)
 		drainedConns.Add(1)
+		metrics.ConnectionClosed()
 	}
 
 	srv := redcon.NewServer(listener.Addr().String(), handler, accept, closeFn)

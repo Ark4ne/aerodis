@@ -100,11 +100,28 @@ Repo, outillage, conventions, CI.
 - `EXAT`/`PXAT` sont convertis en TTL relatif au moment du SET ; un epoch dans le passé renvoie `ERR invalid expire time in 'set' command`.
 - `test/integration/aerohelper/` extrait du démarrage Aerospike pour partage entre packages d'intégration (utilisé par `aero/` et `kv/`).
 
-## EPIC 04 — Observability [ ]
+## EPIC 04 — Observability [x]
 
-- [ ] Logs structurés câblés au dispatcher
-- [ ] Métriques Prometheus (`/metrics`)
-- [ ] `/healthz`, `INFO`, `DBSIZE`
+- [x] US-04.1 — Logging structuré sur le hot path (`commands.Wrapper` + `capturingConn`)
+- [x] US-04.2 — Métriques Prometheus (`internal/metrics`, scrape `/metrics`)
+- [x] US-04.3 — `/healthz`, `/healthz/live`, `/healthz/ready` avec cache 1s
+- [x] US-04.4 — `INFO` (toutes sections + filtre par section)
+- [x] US-04.5 — `DBSIZE` via `aerospike.Client.RequestInfo("namespace/<ns>")`
+- [x] US-04.6 — `CONFIG GET/SET/RESETSTAT` (dictionnaire hardcodé + glob)
+
+**Definition of Done EPIC**
+- [x] `make test` vert ; `internal/httpapi`, `internal/commands` et `internal/metrics` couverts
+- [x] `make test-integration` vert : INFO/DBSIZE/CONFIG vérifiés bout-en-bout via go-redis
+- [x] Logs en JSON par défaut en prod, format `text` disponible
+- [x] Métriques exposées : `aerodis_commands_total`, `aerodis_command_duration_seconds`, `aerodis_aerospike_operations_total`, `aerodis_aerospike_operation_duration_seconds`, `aerodis_connections_active`, `aerodis_connections_total`, `aerodis_aerospike_up`, `aerodis_build_info`, `aerodis_unknown_commands_total`
+
+**Notes**
+- `internal/metrics` détient le registre commun. `aerodis_aerospike_up` reste défini dans `internal/aero` (importer `metrics` créerait une dépendance circulaire avec le décorateur) ; `aero.RegisterMetrics(metrics.Registry())` enregistre la gauge sur le même registre.
+- `metrics.WrapAero` instrumente toutes les opérations Aerospike sans modifier `aero.Client`. Status `ok` / `missing` (ErrKeyNotFound/ErrKeyExists, attendus pour GET absent/NX) / `err`.
+- `Wrapper` est posé via `Registry.SetWrapper` AVANT les Register : tous les handlers en bénéficient automatiquement.
+- `capturingConn` mémorise le premier write pour catégoriser le status (ok/nil/err) ; `WriteError` capture aussi le message pour le log.
+- `Stats` (atomic counters) complète les histogrammes Prometheus là où INFO a besoin de valeurs lisibles (`total_connections_received`, `total_commands_processed`, `rejected_connections`).
+- PING est silencieux par défaut côté logs (sinon les sondes healthcheck inondent les logs).
 
 ## EPIC 05 — Extended Commands [ ]
 

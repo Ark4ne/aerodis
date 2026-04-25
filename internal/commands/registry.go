@@ -6,6 +6,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/ark4ne/aerodis/internal/metrics"
 )
 
 // Handler exécute une commande Redis. Args ne contient pas le nom de la
@@ -22,10 +24,16 @@ type Hooks struct {
 
 // Registry est le table de routage des commandes. Les noms sont normalisés
 // en majuscules à l'enregistrement et au dispatch.
+//
+// Si un wrapper est posé via SetWrapper, tout Register ultérieur passe le
+// handler dans le wrapper avant insertion ; cela permet d'ajouter
+// transparentement de l'instrumentation (logs + métriques) sans modifier
+// chaque handler individuellement.
 type Registry struct {
 	mu       sync.RWMutex
 	handlers map[string]Handler
 	hooks    Hooks
+	wrap     func(name string, h Handler) Handler
 }
 
 // NewRegistry construit un Registry vide.
@@ -41,11 +49,23 @@ func (r *Registry) SetHooks(h Hooks) {
 }
 
 // Register associe une commande à un handler. Écrase l'éventuel handler
-// précédent enregistré sous ce nom.
+// précédent enregistré sous ce nom. Si un wrapper est installé via
+// SetWrapper, le handler passe par lui avant insertion.
 func (r *Registry) Register(name string, h Handler) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if r.wrap != nil {
+		h = r.wrap(name, h)
+	}
 	r.handlers[strings.ToUpper(name)] = h
+}
+
+// SetWrapper installe un wrapper appliqué à chaque Register ultérieur.
+// Doit être posé AVANT les Register pour qu'il prenne effet uniformément.
+func (r *Registry) SetWrapper(w func(name string, h Handler) Handler) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.wrap = w
 }
 
 // Has retourne true si la commande est enregistrée (utile en tests).
@@ -82,6 +102,7 @@ func (r *Registry) Dispatch(ctx context.Context, conn Conn, cmd string, args [][
 
 	if !ok {
 		WriteUnknownCommandError(conn, cmd, args)
+		metrics.RecordUnknownCommand(name)
 		if hooks.OnUnknown != nil {
 			hooks.OnUnknown(name)
 		}

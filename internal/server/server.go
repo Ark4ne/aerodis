@@ -2,31 +2,29 @@ package server
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
 	"time"
 
-	"github.com/prometheus/client_golang/prometheus"
-
 	"github.com/ark4ne/aerodis/internal/aero"
 	"github.com/ark4ne/aerodis/internal/commands"
 	"github.com/ark4ne/aerodis/internal/config"
+	"github.com/ark4ne/aerodis/internal/httpapi"
 	"github.com/ark4ne/aerodis/internal/keymap"
 	"github.com/ark4ne/aerodis/internal/logging"
+	"github.com/ark4ne/aerodis/internal/metrics"
 	"github.com/ark4ne/aerodis/internal/resp"
 )
 
-// Version est exposé par la commande HELLO. Sera surchargé via -ldflags
-// "-X github.com/ark4ne/aerodis/internal/server.Version=<tag>" lors du
-// packaging (EPIC 08).
+// Version est exposé par la commande HELLO et la métrique build_info.
+// Surchargé via -ldflags "-X github.com/ark4ne/aerodis/internal/server.Version=<tag>"
+// au packaging (EPIC 08).
 var Version = "0.1.0-dev"
 
 // Run câble les composants d'Aerodis et bloque jusqu'à ce que ctx soit annulé.
-//
-// EPIC 02 : ajoute le listener RESP (redcon) au-dessus du client Aerospike
-// déjà câblé en EPIC 01. Les handlers de données (GET, SET, ...) arrivent
-// en EPIC 03 et seront enregistrés dans la même Registry.
 func Run(ctx context.Context, cfg *config.Config) error {
 	logger, err := logging.New(logging.Options{
 		Level:  cfg.Logging.Level,
@@ -36,7 +34,12 @@ func Run(ctx context.Context, cfg *config.Config) error {
 		return fmt.Errorf("server: logger: %w", err)
 	}
 
-	aero.RegisterMetrics(prometheus.DefaultRegisterer)
+	metrics.Init(Version)
+	if cfg.Metrics.Enabled {
+		// La gauge aerodis_aerospike_up vit dans internal/aero ; on l'enregistre
+		// sur le même registre que les autres métriques.
+		aero.RegisterMetrics(metrics.Registry())
+	}
 
 	translator, err := keymap.New(
 		cfg.Keymap.Strategy,
@@ -52,19 +55,30 @@ func Run(ctx context.Context, cfg *config.Config) error {
 		"bind", fmt.Sprintf("%s:%d", cfg.Server.Bind, cfg.Server.Port),
 		"namespace", cfg.Aerospike.Namespace,
 		"keymap", cfg.Keymap.Strategy,
+		"version", Version,
 	)
 
 	aeroCfg := aeroConfigFrom(cfg)
-	client, err := aero.Connect(ctx, aeroCfg, logger)
+	rawClient, err := aero.Connect(ctx, aeroCfg, logger)
 	if err != nil {
 		return fmt.Errorf("server: aero.Connect: %w", err)
 	}
+	client := metrics.WrapAero(rawClient)
 	defer func() { _ = client.Close() }()
 
 	go heartbeat(ctx, client, logger)
 
+	stats := commands.NewStats(generateRunID())
 	registry := commands.NewRegistry()
 	tracker := commands.NewTracker()
+
+	wrapper := &commands.Wrapper{
+		Logger: logger.With("component", "commands"),
+		Stats:  stats,
+		Silent: map[string]bool{"PING": true}, // évite de spammer les logs des healthchecks
+	}
+	registry.SetWrapper(wrapper.Wrap)
+
 	(&commands.Meta{
 		ServerName: "aerodis",
 		Version:    Version,
@@ -73,14 +87,41 @@ func Run(ctx context.Context, cfg *config.Config) error {
 	(&commands.KV{
 		Aero:       client,
 		Translator: translator,
-		Logger:     logger.With("component", "commands"),
+		Logger:     logger.With("component", "kv"),
 	}).Register(registry)
+	(&commands.Ops{
+		Aero:       client,
+		Tracker:    tracker,
+		Stats:      stats,
+		Version:    Version,
+		Mode:       "standalone",
+		Role:       "master",
+		Port:       cfg.Server.Port,
+		MaxClients: cfg.Server.MaxConnections,
+		Namespace:  cfg.Aerospike.Namespace,
+	}).Register(registry)
+
+	// Serveur HTTP /metrics + /healthz (optionnel selon config).
+	if cfg.Metrics.Enabled {
+		api := &httpapi.Server{
+			Addr:     fmt.Sprintf("%s:%d", cfg.Metrics.Bind, cfg.Metrics.Port),
+			Logger:   logger.With("component", "httpapi"),
+			Registry: metrics.Registry(),
+			Health:   client,
+		}
+		go func() {
+			if err := api.Run(ctx, cfg.Server.ShutdownTimeout); err != nil {
+				logger.Error("httpapi: arrêt sur erreur", "err", err)
+			}
+		}()
+	}
 
 	respServer := &resp.Server{
 		Addr:     fmt.Sprintf("%s:%d", cfg.Server.Bind, cfg.Server.Port),
 		Logger:   logger.With("component", "resp"),
 		Registry: registry,
 		Tracker:  tracker,
+		Stats:    stats,
 	}
 	return respServer.Run(ctx, cfg.Server.ShutdownTimeout)
 }
@@ -119,4 +160,12 @@ func heartbeat(ctx context.Context, client aero.Client, logger *slog.Logger) {
 			}
 		}
 	}
+}
+
+// generateRunID produit un identifiant pseudo-aléatoire 40 chars hex,
+// cohérent avec le run_id de Redis. Utilisé par INFO.
+func generateRunID() string {
+	var buf [20]byte
+	_, _ = rand.Read(buf[:])
+	return hex.EncodeToString(buf[:])
 }

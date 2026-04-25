@@ -4,13 +4,14 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project status
 
-EPIC 00, 01, 02 and 03 have landed. See `ROAD.md` for live progress against every EPIC/US — update it when you close a story.
+EPIC 00, 01, 02, 03 and 04 have landed. See `ROAD.md` for live progress against every EPIC/US — update it when you close a story.
 
 - **EPIC 01** delivers: `internal/config` (koanf + env), `internal/keymap` (flat/prefix_split), `internal/aero` (narrow `Client` interface wrapping aerospike-client-go v8, typed errors, `Connect` with exponential backoff, `Ping`), `internal/aero/mock` (manual mock), `test/integration/aero` (testcontainers-go).
 - **EPIC 02** delivers: `internal/commands` (Registry + dispatcher with recover and hooks, narrow `Conn` interface adapting redcon, per-connection `ConnState` and `Tracker` for CLIENT LIST, `Meta` handlers for PING/HELLO/CLIENT/QUIT/COMMAND), `internal/resp` (TCP listener via redcon with graceful drain), `test/integration/resp` (go-redis/v9 handshake tests).
 - **EPIC 03** delivers: KV handlers in `internal/commands/kv.go` (GET, SET with EX/PX/EXAT/PXAT/KEEPTTL/NX/XX, SETNX legacy alias, EXISTS multi-key via `BatchExists`, DEL multi-key parallèle), `aero.ErrInvalidRecord` and `WriteOptions.KeepTTL`, `aero.Client.ExistsMulti`. Integration suite `test/integration/kv` runs go-redis ↔ aerodis ↔ aerospike end-to-end. `test/smoke/` packages a phpredis container for `make smoke` (the real PHP client target).
+- **EPIC 04** delivers: `internal/metrics` (central Prometheus registry + `WrapAero` decorator), `internal/httpapi` (`/metrics`, `/healthz`, `/healthz/live`, `/healthz/ready` with 1s health cache), `commands.Wrapper` (per-command logging + metrics, `capturingConn` to detect ok/nil/err), `commands.Stats` (atomic counters for INFO), `commands.Ops` handlers (INFO, DBSIZE, CONFIG GET/SET/RESETSTAT), `aero.Client.NamespaceObjects`. The `aerodis_aerospike_up` gauge stays in `internal/aero` to avoid an import cycle (`metrics → aero → metrics`); `server.Run` registers it on the central registry via `aero.RegisterMetrics(metrics.Registry())`.
 
-`server.Run` wires logger + aero + heartbeat + RESP listener with Meta + KV handlers registered. Extended commands (TTL/MGET/INCR/SCAN) arrive in EPIC 05.
+`server.Run` wires logger + aero (decorated for metrics) + heartbeat + HTTP API + RESP listener with Meta + KV + Ops handlers registered. The Registry's `SetWrapper` instruments every command transparently. Extended commands (TTL/MGET/INCR/SCAN) arrive in EPIC 05.
 
 Planning docs, commits, and comments are written in **French**. Follow suit.
 
