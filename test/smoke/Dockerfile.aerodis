@@ -1,0 +1,17 @@
+# Image jetable pour la smoke test phpredis : multistage Go 1.26 → alpine.
+# Le vrai Dockerfile de prod (avec image distroless / non-root / etc.) sera
+# produit en EPIC 08.
+
+FROM golang:1.26-alpine AS builder
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY cmd ./cmd
+COPY internal ./internal
+RUN CGO_ENABLED=0 go build -trimpath -o /bin/aerodis ./cmd/aerodis
+
+FROM alpine:3.20
+RUN apk add --no-cache ca-certificates
+COPY --from=builder /bin/aerodis /usr/local/bin/aerodis
+EXPOSE 6379
+ENTRYPOINT ["/usr/local/bin/aerodis"]

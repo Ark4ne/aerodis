@@ -19,6 +19,9 @@ var (
 	ErrGenerationMismatch = errors.New("aero: génération divergente")
 	// ErrTimeout : la requête Aerospike a dépassé le deadline.
 	ErrTimeout = errors.New("aero: timeout")
+	// ErrInvalidRecord : la clé existe côté Aerospike mais ne porte pas le
+	// bin attendu (corruption ou enregistrement écrit hors d'Aerodis).
+	ErrInvalidRecord = errors.New("aero: enregistrement sans bin valeur")
 )
 
 // translateError convertit une erreur du SDK Aerospike vers nos sentinelles.

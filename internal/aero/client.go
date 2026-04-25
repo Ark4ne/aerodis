@@ -17,6 +17,7 @@ type Client interface {
 	Get(ctx context.Context, ns, set, key string) (*Record, error)
 	Put(ctx context.Context, ns, set, key string, value []byte, opts WriteOptions) error
 	Exists(ctx context.Context, ns, set, key string) (bool, error)
+	ExistsMulti(ctx context.Context, keys []BatchKey) ([]bool, error)
 	Delete(ctx context.Context, ns, set, key string) (existed bool, err error)
 	Touch(ctx context.Context, ns, set, key string, ttl time.Duration) error
 	Operate(ctx context.Context, ns, set, key string, ops ...Op) (*Record, error)
@@ -30,6 +31,7 @@ type nativeClient interface {
 	Get(policy *aerospike.BasePolicy, key *aerospike.Key, binNames ...string) (*aerospike.Record, aerospike.Error)
 	Put(policy *aerospike.WritePolicy, key *aerospike.Key, bins aerospike.BinMap) aerospike.Error
 	Exists(policy *aerospike.BasePolicy, key *aerospike.Key) (bool, aerospike.Error)
+	BatchExists(policy *aerospike.BatchPolicy, keys []*aerospike.Key) ([]bool, aerospike.Error)
 	Delete(policy *aerospike.WritePolicy, key *aerospike.Key) (bool, aerospike.Error)
 	Touch(policy *aerospike.WritePolicy, key *aerospike.Key) aerospike.Error
 	Operate(policy *aerospike.WritePolicy, key *aerospike.Key, ops ...*aerospike.Operation) (*aerospike.Record, aerospike.Error)
@@ -220,6 +222,8 @@ func (c *client) writePolicyFor(ctx context.Context, opts WriteOptions) *aerospi
 	}
 
 	switch {
+	case opts.KeepTTL:
+		p.Expiration = math.MaxUint32 - 1 // TTLDontUpdate : conserve la TTL
 	case opts.TTL < 0:
 		p.Expiration = 0 // TTLServerDefault : hérite du namespace
 	case opts.TTL == 0:
@@ -271,6 +275,33 @@ func (c *client) Put(ctx context.Context, ns, set, key string, value []byte, opt
 	bins := aerospike.BinMap{ValueBin: value}
 	aerr := c.native.Put(c.writePolicyFor(ctx, opts), aKey, bins)
 	return translateError(aerr)
+}
+
+// ExistsMulti implémente Client : vérifie l'existence de plusieurs clés en
+// un seul round-trip via aerospike.BatchExists. L'ordre de la slice retournée
+// matche celui des keys d'entrée.
+func (c *client) ExistsMulti(ctx context.Context, keys []BatchKey) ([]bool, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if len(keys) == 0 {
+		return nil, nil
+	}
+	aKeys := make([]*aerospike.Key, len(keys))
+	for i, k := range keys {
+		aKey, kerr := aerospike.NewKey(k.Namespace, k.Set, k.Key)
+		if kerr != nil {
+			return nil, translateError(kerr)
+		}
+		aKeys[i] = aKey
+	}
+	policy := aerospike.NewBatchPolicy()
+	policy.TotalTimeout = timeoutFrom(ctx, c.defaultRead)
+	results, aerr := c.native.BatchExists(policy, aKeys)
+	if aerr != nil {
+		return nil, translateError(aerr)
+	}
+	return results, nil
 }
 
 // Exists implémente Client.
@@ -371,8 +402,10 @@ func (c *client) Close() error {
 func toRecord(r *aerospike.Record) (*Record, error) {
 	raw, ok := r.Bins[ValueBin]
 	if !ok {
-		// La clé existe mais pas de bin "v" : on considère la clé vide.
-		return &Record{Value: nil, Generation: r.Generation, Expiration: r.Expiration}, nil
+		// Une clé sans bin "v" est anormale : soit la donnée a été écrite
+		// hors d'Aerodis, soit le schéma a divergé. On remonte l'erreur typée
+		// pour que le handler décide quoi en faire (logger + erreur RESP).
+		return nil, ErrInvalidRecord
 	}
 	val, err := toBytes(raw)
 	if err != nil {

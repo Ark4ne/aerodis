@@ -70,8 +70,11 @@ func Run(ctx context.Context, cfg *config.Config) error {
 		Version:    Version,
 		Tracker:    tracker,
 	}).Register(registry)
-	// TODO(EPIC 03) : enregistrer ici les handlers KV (aero.Client + translator).
-	_ = translator
+	(&commands.KV{
+		Aero:       client,
+		Translator: translator,
+		Logger:     logger.With("component", "commands"),
+	}).Register(registry)
 
 	respServer := &resp.Server{
 		Addr:     fmt.Sprintf("%s:%d", cfg.Server.Bind, cfg.Server.Port),

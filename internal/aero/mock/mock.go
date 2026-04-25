@@ -19,17 +19,18 @@ import (
 // appel non prévu par le test. Le compteur *Calls permet des assertions
 // de volume simples.
 type Client struct {
-	GetFunc     func(ctx context.Context, ns, set, key string) (*aero.Record, error)
-	PutFunc     func(ctx context.Context, ns, set, key string, value []byte, opts aero.WriteOptions) error
-	ExistsFunc  func(ctx context.Context, ns, set, key string) (bool, error)
-	DeleteFunc  func(ctx context.Context, ns, set, key string) (bool, error)
-	TouchFunc   func(ctx context.Context, ns, set, key string, ttl time.Duration) error
-	OperateFunc func(ctx context.Context, ns, set, key string, ops ...aero.Op) (*aero.Record, error)
-	PingFunc    func(ctx context.Context) error
-	CloseFunc   func() error
+	GetFunc         func(ctx context.Context, ns, set, key string) (*aero.Record, error)
+	PutFunc         func(ctx context.Context, ns, set, key string, value []byte, opts aero.WriteOptions) error
+	ExistsFunc      func(ctx context.Context, ns, set, key string) (bool, error)
+	ExistsMultiFunc func(ctx context.Context, keys []aero.BatchKey) ([]bool, error)
+	DeleteFunc      func(ctx context.Context, ns, set, key string) (bool, error)
+	TouchFunc       func(ctx context.Context, ns, set, key string, ttl time.Duration) error
+	OperateFunc     func(ctx context.Context, ns, set, key string, ops ...aero.Op) (*aero.Record, error)
+	PingFunc        func(ctx context.Context) error
+	CloseFunc       func() error
 
 	Calls struct {
-		Get, Put, Exists, Delete, Touch, Operate, Ping, Close int
+		Get, Put, Exists, ExistsMulti, Delete, Touch, Operate, Ping, Close int
 	}
 }
 
@@ -47,6 +48,10 @@ func New() *Client {
 		},
 		ExistsFunc: func(context.Context, string, string, string) (bool, error) {
 			return false, nil
+		},
+		ExistsMultiFunc: func(_ context.Context, keys []aero.BatchKey) ([]bool, error) {
+			out := make([]bool, len(keys))
+			return out, nil
 		},
 		DeleteFunc: func(context.Context, string, string, string) (bool, error) {
 			return false, nil
@@ -87,6 +92,15 @@ func (m *Client) Exists(ctx context.Context, ns, set, key string) (bool, error) 
 		return false, errUnexpectedCall
 	}
 	return m.ExistsFunc(ctx, ns, set, key)
+}
+
+// ExistsMulti implémente aero.Client.
+func (m *Client) ExistsMulti(ctx context.Context, keys []aero.BatchKey) ([]bool, error) {
+	m.Calls.ExistsMulti++
+	if m.ExistsMultiFunc == nil {
+		return nil, errUnexpectedCall
+	}
+	return m.ExistsMultiFunc(ctx, keys)
 }
 
 // Delete implémente aero.Client.

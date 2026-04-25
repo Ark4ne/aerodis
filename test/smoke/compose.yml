@@ -1,0 +1,46 @@
+# Smoke test phpredis : démarre Aerospike + Aerodis + un container PHP qui
+# exécute le scénario de docs/EPIC-03 US-03.8 et exit 0/1.
+#
+# Run :  cd test/smoke && docker compose up --abort-on-container-exit --exit-code-from php
+# Cleanup : docker compose down -v
+# Le target Makefile `make smoke` enchaîne les deux.
+
+services:
+  aerospike:
+    image: aerospike/aerospike-server:latest
+    entrypoint: ["/usr/bin/asd"]
+    command: ["--foreground", "--config-file", "/aerospike-test.conf"]
+    volumes:
+      - ../aerospike.conf:/aerospike-test.conf:ro
+    healthcheck:
+      test: ["CMD", "asinfo", "-v", "build"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+
+  aerodis:
+    build:
+      context: ../..
+      dockerfile: test/smoke/Dockerfile.aerodis
+    depends_on:
+      aerospike:
+        condition: service_healthy
+    environment:
+      AERODIS_AEROSPIKE_HOSTS: "aerospike:3000"
+      AERODIS_AEROSPIKE_NAMESPACE: "reddlx"
+      AERODIS_LOGGING_LEVEL: "info"
+      AERODIS_LOGGING_FORMAT: "text"
+
+  php:
+    build:
+      context: .
+      dockerfile: Dockerfile.php
+    volumes:
+      - ./phpredis_test.php:/test/phpredis_test.php:ro
+    depends_on:
+      aerodis:
+        condition: service_started
+    environment:
+      AERODIS_HOST: "aerodis"
+      AERODIS_PORT: "6379"
+    command: ["php", "/test/phpredis_test.php"]

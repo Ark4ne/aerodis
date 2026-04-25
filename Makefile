@@ -13,7 +13,7 @@ GOIMPORTS_VERSION     := latest
 
 .DEFAULT_GOAL := help
 
-.PHONY: help setup build test test-integration test-all lint fmt cover run clean tools
+.PHONY: help setup build test test-integration test-all smoke lint fmt cover run clean tools
 
 help: ## Affiche cette aide
 	@awk 'BEGIN {FS = ":.*?## "} /^[a-zA-Z_-]+:.*?## / {printf "  \033[36m%-20s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -32,6 +32,10 @@ test-integration: ## Tests d'intégration (Docker requis, tag 'integration')
 	$(DEV) go test -tags=integration ./test/integration/...
 
 test-all: test test-integration ## Tous les tests
+
+smoke: ## Smoke test phpredis end-to-end (Docker requis)
+	cd test/smoke && $(DC) up --build --abort-on-container-exit --exit-code-from php
+	cd test/smoke && $(DC) down -v
 
 lint: ## golangci-lint run
 	$(DEV) golangci-lint run

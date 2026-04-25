@@ -13,18 +13,15 @@ import (
 	"io"
 	"log/slog"
 	"os"
-	"path/filepath"
-	"runtime"
 	"strconv"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
-	"github.com/testcontainers/testcontainers-go"
-	"github.com/testcontainers/testcontainers-go/wait"
 
 	"github.com/ark4ne/aerodis/internal/aero"
+	"github.com/ark4ne/aerodis/test/integration/aerohelper"
 )
 
 const (
@@ -35,7 +32,7 @@ const (
 var (
 	initOnce     sync.Once
 	sharedClient aero.Client
-	container    testcontainers.Container
+	terminate    func()
 	initErr      error
 )
 
@@ -43,13 +40,11 @@ var (
 // du package (gros gain de temps), puis termine le container à la fin.
 func TestMain(m *testing.M) {
 	if os.Getenv("SKIP_INTEGRATION") == "1" {
-		// Tag integration actif mais exécution explicitement skip : on exit 0
-		// sans toucher au SDK Docker.
 		os.Exit(0)
 	}
 	code := m.Run()
-	if container != nil {
-		_ = container.Terminate(context.Background())
+	if terminate != nil {
+		terminate()
 	}
 	os.Exit(code)
 }
@@ -70,54 +65,16 @@ func startAerospike() {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 
-	// On bypasse /entrypoint.sh : ce script regénère /etc/aerospike/aerospike.conf
-	// depuis un template, et son template force la combinaison
-	// `default-ttl > 0 ⇔ nsup-period > 0`. Or pour la sémantique Redis on veut
-	// `default-ttl 0` (pas d'expiration par défaut) AVEC `nsup-period > 0`
-	// (sinon FAIL_FORBIDDEN sur tout PUT/Touch avec TTL par clé).
-	// On lance asd directement avec notre conf qui colle à ces invariants.
-	req := testcontainers.ContainerRequest{
-		Image:        "aerospike/aerospike-server:latest",
-		ExposedPorts: []string{"3000/tcp"},
-		Files: []testcontainers.ContainerFile{{
-			HostFilePath:      confFile(),
-			ContainerFilePath: "/aerospike-test.conf",
-			FileMode:          0o644,
-		}},
-		Entrypoint: []string{"/usr/bin/asd"},
-		Cmd:        []string{"--foreground", "--config-file", "/aerospike-test.conf"},
-		WaitingFor: wait.ForLog("service ready").WithStartupTimeout(90 * time.Second),
-	}
-
-	c, err := testcontainers.GenericContainer(ctx, testcontainers.GenericContainerRequest{
-		ContainerRequest: req,
-		Started:          true,
-	})
+	ep, err := aerohelper.Start(ctx)
 	if err != nil {
 		initErr = err
 		return
 	}
-	container = c
-
-	host, err := c.Host(ctx)
-	if err != nil {
-		initErr = err
-		return
-	}
-	port, err := c.MappedPort(ctx, "3000/tcp")
-	if err != nil {
-		initErr = err
-		return
-	}
-	portInt, err := strconv.Atoi(port.Port())
-	if err != nil {
-		initErr = err
-		return
-	}
+	terminate = ep.Terminate
 
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
 	client, err := aero.Connect(ctx, aero.Config{
-		Hosts:          []aero.Host{{Name: host, Port: portInt}},
+		Hosts:          []aero.Host{{Name: ep.Host, Port: ep.Port}},
 		Namespace:      testNamespace,
 		ConnectTimeout: 5 * time.Second,
 		ReadTimeout:    time.Second,
@@ -128,13 +85,6 @@ func startAerospike() {
 		return
 	}
 	sharedClient = client
-}
-
-// confFile résout le chemin de test/aerospike.conf indépendamment du cwd.
-func confFile() string {
-	_, thisFile, _, _ := runtime.Caller(0)
-	// helper.go → test/integration/aero/ ⇒ aerospike.conf est dans ../../
-	return filepath.Clean(filepath.Join(filepath.Dir(thisFile), "..", "..", "aerospike.conf"))
 }
 
 // uniqueKey génère une clé unique par test pour éviter la pollution entre tests

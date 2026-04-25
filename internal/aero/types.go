@@ -36,10 +36,23 @@ type Record struct {
 //   - TTL == 0  ⇒ aucun TTL, la clé persiste (Aerospike "TTLDontExpire").
 //   - TTL <  0  ⇒ TTL par défaut du namespace ("TTLServerDefault").
 //   - TTL >  0  ⇒ durée de vie explicite, arrondie à la seconde.
+//
+// KeepTTL gagne sur TTL : Aerospike applique alors "TTLDontUpdate", ce qui
+// n'est valide qu'avec OnlyUpdate (la combinaison Redis "SET KEEPTTL" sur une
+// clé absente n'est pas supportée en v1, voir EPIC-03 US-03.4).
 type WriteOptions struct {
 	TTL        time.Duration
 	OnlyCreate bool // équivalent NX : échoue si la clé existe déjà (ErrKeyExists).
 	OnlyUpdate bool // équivalent XX : échoue si la clé n'existe pas (ErrKeyNotFound).
+	KeepTTL    bool // équivalent KEEPTTL : conserve la TTL existante de la clé.
+}
+
+// BatchKey désigne un triplet (namespace, set, userKey) côté Aerospike.
+// Sert aux opérations multi-clés (EXISTS multi-key, MGET, …).
+type BatchKey struct {
+	Namespace string
+	Set       string
+	Key       string
 }
 
 // Op encapsule une opération Aerospike pour Client.Operate.

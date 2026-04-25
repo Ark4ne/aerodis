@@ -78,9 +78,27 @@ Repo, outillage, conventions, CI.
 - Registry tourne avec hooks (`OnDispatch`/`OnUnknown`) prêts pour les métriques EPIC 04 — pas encore branchés.
 - `go-redis/v9` n'expose pas `ClientSetName` publiquement ; les tests passent par `client.Do(ctx, "CLIENT", "SETNAME", …)`.
 
-## EPIC 03 — Core KV Commands [ ]
+## EPIC 03 — Core KV Commands [x]
 
-- [ ] `GET`, `SET` (options `EX`/`PX`/`NX`/`XX`), `EXISTS`, `DEL`
+- [x] US-03.1 — Sérialisation valeurs (bin `v` BYTES, `ErrInvalidRecord`)
+- [x] US-03.2 — `GET key`
+- [x] US-03.3 — `SET key value`
+- [x] US-03.4 — Options TTL `EX`/`PX`/`EXAT`/`PXAT`/`KEEPTTL`
+- [x] US-03.5 — Options `NX`/`XX` (échec → nil bulk, pas erreur)
+- [x] US-03.6 — `EXISTS key [key …]` via `BatchExists` Aerospike
+- [x] US-03.7 — `DEL key [key …]` parallèle via goroutines
+- [x] US-03.8 — Smoke phpredis end-to-end (`make smoke`)
+
+**Definition of Done EPIC**
+- [x] `make test` vert, coverage `internal/commands/` à 85.5% (> 85%)
+- [x] `make test-integration` vert (`test/integration/kv` end-to-end : aerospike + aerodis + go-redis)
+- [x] `make smoke` vert (vrai client phpredis dans un container PHP 8.3)
+
+**Notes**
+- `SETNX` legacy implémenté en alias (go-redis v9 l'envoie quand expiration=0).
+- `KEEPTTL` implique `UPDATE_ONLY` côté Aerodis : Aerospike `TTLDontUpdate` n'est valide qu'à la mise à jour. Combiner `KEEPTTL`+`NX` retourne donc `ERR syntax error`.
+- `EXAT`/`PXAT` sont convertis en TTL relatif au moment du SET ; un epoch dans le passé renvoie `ERR invalid expire time in 'set' command`.
+- `test/integration/aerohelper/` extrait du démarrage Aerospike pour partage entre packages d'intégration (utilisé par `aero/` et `kv/`).
 
 ## EPIC 04 — Observability [ ]
 
