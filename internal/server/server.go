@@ -10,16 +10,23 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/ark4ne/aerodis/internal/aero"
+	"github.com/ark4ne/aerodis/internal/commands"
 	"github.com/ark4ne/aerodis/internal/config"
 	"github.com/ark4ne/aerodis/internal/keymap"
 	"github.com/ark4ne/aerodis/internal/logging"
+	"github.com/ark4ne/aerodis/internal/resp"
 )
+
+// Version est exposé par la commande HELLO. Sera surchargé via -ldflags
+// "-X github.com/ark4ne/aerodis/internal/server.Version=<tag>" lors du
+// packaging (EPIC 08).
+var Version = "0.1.0-dev"
 
 // Run câble les composants d'Aerodis et bloque jusqu'à ce que ctx soit annulé.
 //
-// Portée EPIC 01 : logger + client Aerospike + traducteur de clés + gauge
-// aerospike_up tenue à jour par une boucle de heartbeat. Le listener RESP
-// et les handlers arrivent en EPIC 02/03.
+// EPIC 02 : ajoute le listener RESP (redcon) au-dessus du client Aerospike
+// déjà câblé en EPIC 01. Les handlers de données (GET, SET, ...) arrivent
+// en EPIC 03 et seront enregistrés dans la même Registry.
 func Run(ctx context.Context, cfg *config.Config) error {
 	logger, err := logging.New(logging.Options{
 		Level:  cfg.Logging.Level,
@@ -54,18 +61,25 @@ func Run(ctx context.Context, cfg *config.Config) error {
 	}
 	defer func() { _ = client.Close() }()
 
-	// Heartbeat : maintient aerospike_up à jour hors hot path.
 	go heartbeat(ctx, client, logger)
 
-	// translator est déjà construit ; il sera passé aux handlers en EPIC 03.
-	// TODO(EPIC 02) : démarrer le listener RESP (redcon) ici.
-	// TODO(EPIC 04) : démarrer le serveur HTTP /metrics et /healthz ici.
+	registry := commands.NewRegistry()
+	tracker := commands.NewTracker()
+	(&commands.Meta{
+		ServerName: "aerodis",
+		Version:    Version,
+		Tracker:    tracker,
+	}).Register(registry)
+	// TODO(EPIC 03) : enregistrer ici les handlers KV (aero.Client + translator).
 	_ = translator
 
-	logger.Info("server: prêt (en attente d'un SIGINT/SIGTERM)")
-	<-ctx.Done()
-	logger.Info("server: arrêt demandé", "cause", context.Cause(ctx))
-	return nil
+	respServer := &resp.Server{
+		Addr:     fmt.Sprintf("%s:%d", cfg.Server.Bind, cfg.Server.Port),
+		Logger:   logger.With("component", "resp"),
+		Registry: registry,
+		Tracker:  tracker,
+	}
+	return respServer.Run(ctx, cfg.Server.ShutdownTimeout)
 }
 
 func aeroConfigFrom(cfg *config.Config) aero.Config {

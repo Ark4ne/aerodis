@@ -55,10 +55,28 @@ Repo, outillage, conventions, CI.
 
 ---
 
-## EPIC 02 — RESP Server Core [ ]
+## EPIC 02 — RESP Server Core [x]
 
-- [ ] Listener TCP via redcon
-- [ ] Handshake `PING`, `HELLO`, `CLIENT`, `QUIT`
+- [x] US-02.1 — Listener TCP + cycle de vie (drain WaitGroup, logs listening/shutdown)
+- [x] US-02.2 — Registry + dispatcher (Conn interface, recover, hooks `OnDispatch`/`OnUnknown`)
+- [x] US-02.3 — `PING` / `PING msg`
+- [x] US-02.4 — `HELLO` négociation RESP2/RESP3, `NOPROTO` sur version inconnue, AUTH/SETNAME tolérés
+- [x] US-02.5 — `CLIENT` SETNAME/GETNAME/ID/SETINFO/NO-EVICT/LIST/GETREDIR
+- [x] US-02.6 — `QUIT` ferme proprement
+- [x] US-02.7 — Unknown command : `ERR unknown command 'X', with args beginning with: 'a' 'b'`
+- [x] US-02.8 — Tests d'intégration go-redis/v9 (handshake + 50 clients concurrents + IDs uniques)
+
+**Definition of Done EPIC**
+- [x] `make test` vert
+- [x] `make test-integration` vert (sans Aerospike pour les tests RESP — les handlers Meta n'y touchent pas)
+- [x] HELLO 3 → Map RESP3 (`%7\r\n` + 7 paires) ; HELLO 2 → Array de 14 entrées
+- [x] Drain : commandes en vol terminent leur réponse avant fermeture forcée
+
+**Notes**
+- Redcon n'expose pas RESP3 natif — `Conn.WriteMap(n)` écrit l'en-tête `%n\r\n` via `WriteRaw`. Le handler enchaîne ensuite les paires.
+- Ordre du shutdown : `ctx.Done()` → wait `activeHandlers` (drain) → `srv.Close()`. Inverser ferait couper les réponses en vol (test `TestServer_GracefulShutdown_DrainsInflight` couvre ce cas).
+- Registry tourne avec hooks (`OnDispatch`/`OnUnknown`) prêts pour les métriques EPIC 04 — pas encore branchés.
+- `go-redis/v9` n'expose pas `ClientSetName` publiquement ; les tests passent par `client.Do(ctx, "CLIENT", "SETNAME", …)`.
 
 ## EPIC 03 — Core KV Commands [ ]
 

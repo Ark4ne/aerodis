@@ -4,9 +4,12 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project status
 
-EPIC 00 and EPIC 01 have landed. See `ROAD.md` for live progress against every EPIC/US — update it when you close a story.
+EPIC 00, 01 and 02 have landed. See `ROAD.md` for live progress against every EPIC/US — update it when you close a story.
 
-EPIC 01 delivers: `internal/config` (koanf + env), `internal/keymap` (flat/prefix_split), `internal/aero` (narrow `Client` interface wrapping aerospike-client-go v7, typed errors, `Connect` with exponential backoff, `Ping`), `internal/aero/mock` (manual mock), and `test/integration/aero` (testcontainers-go). `server.Run` wires logger + aero + keymap + heartbeat; the RESP listener and command handlers arrive in EPIC 02/03.
+- **EPIC 01** delivers: `internal/config` (koanf + env), `internal/keymap` (flat/prefix_split), `internal/aero` (narrow `Client` interface wrapping aerospike-client-go v8, typed errors, `Connect` with exponential backoff, `Ping`), `internal/aero/mock` (manual mock), `test/integration/aero` (testcontainers-go).
+- **EPIC 02** delivers: `internal/commands` (Registry + dispatcher with recover and hooks, narrow `Conn` interface adapting redcon, per-connection `ConnState` and `Tracker` for CLIENT LIST, `Meta` handlers for PING/HELLO/CLIENT/QUIT/COMMAND), `internal/resp` (TCP listener via redcon with graceful drain), `test/integration/resp` (go-redis/v9 handshake tests).
+
+`server.Run` wires logger + aero + heartbeat + RESP listener with Meta handlers registered. KV handlers (GET/SET/…) arrive in EPIC 03 in the same Registry.
 
 Planning docs, commits, and comments are written in **French**. Follow suit.
 
