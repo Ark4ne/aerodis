@@ -1,0 +1,135 @@
+// Package mock fournit un double manuel de aero.Client pour les tests
+// unitaires (les tests d'intégration utilisent le vrai client).
+//
+// Le pattern « function fields » a été préféré à gomock : il est plus lisible,
+// debuggable au pas-à-pas, et suffisant tant que l'interface aero.Client
+// reste aussi étroite.
+package mock
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/ark4ne/aerodis/internal/aero"
+)
+
+// Client est un double manuel de aero.Client.
+// Chaque *Func nil remonte errUnexpectedCall pour détecter immédiatement un
+// appel non prévu par le test. Le compteur *Calls permet des assertions
+// de volume simples.
+type Client struct {
+	GetFunc     func(ctx context.Context, ns, set, key string) (*aero.Record, error)
+	PutFunc     func(ctx context.Context, ns, set, key string, value []byte, opts aero.WriteOptions) error
+	ExistsFunc  func(ctx context.Context, ns, set, key string) (bool, error)
+	DeleteFunc  func(ctx context.Context, ns, set, key string) (bool, error)
+	TouchFunc   func(ctx context.Context, ns, set, key string, ttl time.Duration) error
+	OperateFunc func(ctx context.Context, ns, set, key string, ops ...aero.Op) (*aero.Record, error)
+	PingFunc    func(ctx context.Context) error
+	CloseFunc   func() error
+
+	Calls struct {
+		Get, Put, Exists, Delete, Touch, Operate, Ping, Close int
+	}
+}
+
+var errUnexpectedCall = errors.New("mock: appel inattendu (aucun *Func configuré)")
+
+// New crée un mock avec des valeurs par défaut « neutres » : tout renvoie
+// ErrKeyNotFound / false / nil selon la méthode. Surcharger via les *Func.
+func New() *Client {
+	return &Client{
+		GetFunc: func(context.Context, string, string, string) (*aero.Record, error) {
+			return nil, aero.ErrKeyNotFound
+		},
+		PutFunc: func(context.Context, string, string, string, []byte, aero.WriteOptions) error {
+			return nil
+		},
+		ExistsFunc: func(context.Context, string, string, string) (bool, error) {
+			return false, nil
+		},
+		DeleteFunc: func(context.Context, string, string, string) (bool, error) {
+			return false, nil
+		},
+		TouchFunc: func(context.Context, string, string, string, time.Duration) error {
+			return aero.ErrKeyNotFound
+		},
+		OperateFunc: func(context.Context, string, string, string, ...aero.Op) (*aero.Record, error) {
+			return nil, aero.ErrKeyNotFound
+		},
+		PingFunc:  func(context.Context) error { return nil },
+		CloseFunc: func() error { return nil },
+	}
+}
+
+// Get implémente aero.Client.
+func (m *Client) Get(ctx context.Context, ns, set, key string) (*aero.Record, error) {
+	m.Calls.Get++
+	if m.GetFunc == nil {
+		return nil, errUnexpectedCall
+	}
+	return m.GetFunc(ctx, ns, set, key)
+}
+
+// Put implémente aero.Client.
+func (m *Client) Put(ctx context.Context, ns, set, key string, value []byte, opts aero.WriteOptions) error {
+	m.Calls.Put++
+	if m.PutFunc == nil {
+		return errUnexpectedCall
+	}
+	return m.PutFunc(ctx, ns, set, key, value, opts)
+}
+
+// Exists implémente aero.Client.
+func (m *Client) Exists(ctx context.Context, ns, set, key string) (bool, error) {
+	m.Calls.Exists++
+	if m.ExistsFunc == nil {
+		return false, errUnexpectedCall
+	}
+	return m.ExistsFunc(ctx, ns, set, key)
+}
+
+// Delete implémente aero.Client.
+func (m *Client) Delete(ctx context.Context, ns, set, key string) (bool, error) {
+	m.Calls.Delete++
+	if m.DeleteFunc == nil {
+		return false, errUnexpectedCall
+	}
+	return m.DeleteFunc(ctx, ns, set, key)
+}
+
+// Touch implémente aero.Client.
+func (m *Client) Touch(ctx context.Context, ns, set, key string, ttl time.Duration) error {
+	m.Calls.Touch++
+	if m.TouchFunc == nil {
+		return errUnexpectedCall
+	}
+	return m.TouchFunc(ctx, ns, set, key, ttl)
+}
+
+// Operate implémente aero.Client.
+func (m *Client) Operate(ctx context.Context, ns, set, key string, ops ...aero.Op) (*aero.Record, error) {
+	m.Calls.Operate++
+	if m.OperateFunc == nil {
+		return nil, errUnexpectedCall
+	}
+	return m.OperateFunc(ctx, ns, set, key, ops...)
+}
+
+// Ping implémente aero.Client.
+func (m *Client) Ping(ctx context.Context) error {
+	m.Calls.Ping++
+	if m.PingFunc == nil {
+		return errUnexpectedCall
+	}
+	return m.PingFunc(ctx)
+}
+
+// Close implémente aero.Client.
+func (m *Client) Close() error {
+	m.Calls.Close++
+	if m.CloseFunc == nil {
+		return nil
+	}
+	return m.CloseFunc()
+}

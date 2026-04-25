@@ -4,9 +4,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project status
 
-EPIC 00 has landed (squelette repo, Makefile, CI, `internal/logging`). See `ROAD.md` for live progress against every EPIC/US — update it when you close a story. Subsequent EPICs remain to be implemented; `docs/EPIC-XX-*.md` is the spec for each.
+EPIC 00 and EPIC 01 have landed. See `ROAD.md` for live progress against every EPIC/US — update it when you close a story.
 
-The `run` function in `cmd/aerodis/main.go` is still a placeholder — it logs a banner and waits for SIGINT. It will be replaced by `server.Run(ctx, cfg)` starting in EPIC 01.
+EPIC 01 delivers: `internal/config` (koanf + env), `internal/keymap` (flat/prefix_split), `internal/aero` (narrow `Client` interface wrapping aerospike-client-go v7, typed errors, `Connect` with exponential backoff, `Ping`), `internal/aero/mock` (manual mock), and `test/integration/aero` (testcontainers-go). `server.Run` wires logger + aero + keymap + heartbeat; the RESP listener and command handlers arrive in EPIC 02/03.
 
 Planning docs, commits, and comments are written in **French**. Follow suit.
 
@@ -20,8 +20,8 @@ Scope is deliberately narrow (v1): KV + TTL + counters + SCAN + handshake comman
 
 The layout is Go standard-project-layout with a hard rule that `cmd/aerodis/main.go` contains **no logic** — it parses flags and calls `server.Run(ctx, cfg)`. Everything else lives under `internal/`:
 
-- `internal/config` — koanf-based YAML loader with `AERODIS_*` env overrides. Flag `--config` overrides the default search path (`/etc/aerodis/aerodis.yaml` then `./configs/aerodis.yaml`).
-- `internal/aero` — narrow `Client` interface (`Get/Put/Exists/Delete/Touch/Operate/Ping/Close`) wrapping `aerospike-client-go/v7`. Errors are translated to typed sentinels (`ErrKeyNotFound`, `ErrKeyExists`, `ErrGenerationMismatch`, `ErrTimeout`) via a central `translateError`. `WritePolicy`/`BasePolicy` are built once and reused (hot path).
+- `internal/config` — koanf-based YAML loader with `AERODIS_*` env overrides. The override map is **explicit** (see `envBindings`) to avoid ambiguity between nesting underscores and field-name underscores (`server.max_connections`). `AERODIS_AEROSPIKE_HOSTS` takes a comma-separated `host:port` list. Flag `--config` overrides the default search path (`/etc/aerodis/aerodis.yaml` then `./configs/aerodis.yaml`).
+- `internal/aero` — narrow `Client` interface (`Get/Put/Exists/Delete/Touch/Operate/Ping/Close`) wrapping `aerospike-client-go/v8`. Errors are translated to typed sentinels (`ErrKeyNotFound`, `ErrKeyExists`, `ErrGenerationMismatch`, `ErrTimeout`) via a central `translateError`. `BasePolicy`/`WritePolicy`/`InfoPolicy` are built once and shallow-copied per call to apply the per-request timeout. Single bin name `v` (`aero.ValueBin`) holds the value. `aero.Connect` performs bootstrap with exponential backoff (max 30s) and updates the `aerodis_aerospike_up` gauge.
 - `internal/resp` — TCP listener and dispatcher on top of `tidwall/redcon`.
 - `internal/commands` — one handler per Redis command. Handlers depend on `aero.Client` (the interface) so they mock cleanly.
 - `internal/server` — composition root; wires config → aero client → resp server → commands.
@@ -72,7 +72,7 @@ Running a single unit test: `go test ./internal/<pkg> -run TestName -v`. A singl
 
 - Go **1.23+** in `go.mod` (1.26+ per README preference)
 - RESP server: `tidwall/redcon`
-- Aerospike client: `aerospike/aerospike-client-go/v7`
+- Aerospike client: `aerospike/aerospike-client-go/v8`
 - Config: `knadh/koanf` (preferred over viper — "lighter, less magic")
 - Logs: `log/slog` (stdlib)
 - Metrics: `prometheus/client_golang`, exposed on a separate bind (default `127.0.0.1:9121`)

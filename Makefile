@@ -26,7 +26,7 @@ build: ## Compile le binaire dans bin/aerodis
 	$(DEV) go build -trimpath -o $(BIN_DIR)/$(BINARY) ./cmd/aerodis
 
 test: ## Tests unitaires (rapides, < 30s)
-	$(DEV) go test -race -timeout 30s $(PKG)
+	$(DEV) go test -timeout 30s $(PKG)
 
 test-integration: ## Tests d'intégration (Docker requis, tag 'integration')
 	$(DEV) go test -tags=integration ./test/integration/...

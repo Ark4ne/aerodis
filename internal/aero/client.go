@@ -1,0 +1,403 @@
+package aero
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"math"
+	"strconv"
+	"time"
+
+	aerospike "github.com/aerospike/aerospike-client-go/v8"
+)
+
+// Client expose l'API étroite consommée par les handlers de commandes.
+type Client interface {
+	Get(ctx context.Context, ns, set, key string) (*Record, error)
+	Put(ctx context.Context, ns, set, key string, value []byte, opts WriteOptions) error
+	Exists(ctx context.Context, ns, set, key string) (bool, error)
+	Delete(ctx context.Context, ns, set, key string) (existed bool, err error)
+	Touch(ctx context.Context, ns, set, key string, ttl time.Duration) error
+	Operate(ctx context.Context, ns, set, key string, ops ...Op) (*Record, error)
+	Ping(ctx context.Context) error
+	Close() error
+}
+
+// nativeClient : sous-ensemble de *aerospike.Client consommé ici. Défini comme
+// interface pour permettre des doubles de test sans dépendre d'un vrai cluster.
+type nativeClient interface {
+	Get(policy *aerospike.BasePolicy, key *aerospike.Key, binNames ...string) (*aerospike.Record, aerospike.Error)
+	Put(policy *aerospike.WritePolicy, key *aerospike.Key, bins aerospike.BinMap) aerospike.Error
+	Exists(policy *aerospike.BasePolicy, key *aerospike.Key) (bool, aerospike.Error)
+	Delete(policy *aerospike.WritePolicy, key *aerospike.Key) (bool, aerospike.Error)
+	Touch(policy *aerospike.WritePolicy, key *aerospike.Key) aerospike.Error
+	Operate(policy *aerospike.WritePolicy, key *aerospike.Key, ops ...*aerospike.Operation) (*aerospike.Record, aerospike.Error)
+	IsConnected() bool
+	Close()
+	GetNodes() []*aerospike.Node
+}
+
+// Config est la sous-section nécessaire au package aero (isole du package config).
+type Config struct {
+	Hosts                 []Host
+	Namespace             string
+	User                  string
+	Password              string
+	ConnectTimeout        time.Duration
+	ReadTimeout           time.Duration
+	WriteTimeout          time.Duration
+	MaxConnectionsPerNode int
+	MinConnectionsPerNode int
+}
+
+// Host désigne un endpoint Aerospike.
+type Host struct {
+	Name string
+	Port int
+}
+
+type client struct {
+	native       nativeClient
+	logger       *slog.Logger
+	defaultRead  time.Duration
+	defaultWrite time.Duration
+
+	// Policies de base pré-construites (le hot path n'en fait qu'une copie shallow).
+	baseRead  *aerospike.BasePolicy
+	baseWrite *aerospike.WritePolicy
+	baseInfo  *aerospike.InfoPolicy
+}
+
+// New construit le client Aerospike en bootstrap immédiat.
+//
+// NewClient peut échouer franchement si le cluster n'est pas joignable
+// (« Node is not yet fully initialized »). Pour bloquer jusqu'à un état
+// sain avec retry, préférer Connect().
+func New(cfg Config, logger *slog.Logger) (Client, error) {
+	if logger == nil {
+		return nil, errors.New("aero: logger requis")
+	}
+	if len(cfg.Hosts) == 0 {
+		return nil, errors.New("aero: aucun host")
+	}
+
+	policy := aerospike.NewClientPolicy()
+	if cfg.ConnectTimeout > 0 {
+		policy.Timeout = cfg.ConnectTimeout
+	}
+	if cfg.User != "" {
+		policy.User = cfg.User
+		policy.Password = cfg.Password
+	}
+	if cfg.MaxConnectionsPerNode > 0 {
+		policy.ConnectionQueueSize = cfg.MaxConnectionsPerNode
+	}
+	if cfg.MinConnectionsPerNode > 0 {
+		policy.MinConnectionsPerNode = cfg.MinConnectionsPerNode
+	}
+
+	hosts := make([]*aerospike.Host, 0, len(cfg.Hosts))
+	for _, h := range cfg.Hosts {
+		hosts = append(hosts, aerospike.NewHost(h.Name, h.Port))
+	}
+
+	native, aerr := aerospike.NewClientWithPolicyAndHost(policy, hosts...)
+	if aerr != nil {
+		return nil, fmt.Errorf("aero: NewClient: %w", aerr)
+	}
+
+	return wrap(native, cfg, logger), nil
+}
+
+func wrap(native nativeClient, cfg Config, logger *slog.Logger) *client {
+	readTimeout := cfg.ReadTimeout
+	if readTimeout <= 0 {
+		readTimeout = 500 * time.Millisecond
+	}
+	writeTimeout := cfg.WriteTimeout
+	if writeTimeout <= 0 {
+		writeTimeout = 500 * time.Millisecond
+	}
+
+	base := aerospike.NewPolicy()
+	base.TotalTimeout = readTimeout
+	base.MaxRetries = 2
+
+	write := aerospike.NewWritePolicy(0, 0)
+	write.TotalTimeout = writeTimeout
+	write.MaxRetries = 0 // les écritures ne se retryent pas naïvement (risque de double-write)
+
+	info := aerospike.NewInfoPolicy()
+	info.Timeout = 500 * time.Millisecond
+
+	return &client{
+		native:       native,
+		logger:       logger,
+		defaultRead:  readTimeout,
+		defaultWrite: writeTimeout,
+		baseRead:     base,
+		baseWrite:    write,
+		baseInfo:     info,
+	}
+}
+
+// Connect construit le client puis attend que le cluster soit joignable
+// (Ping réussi). Retry exponentiel jusqu'à 30s entre tentatives.
+// Retourne quand le Ping passe ou quand ctx est annulé.
+//
+// Le retry encadre la construction *et* le ping : NewClient échoue
+// franchement si aucun noeud n'est joignable au démarrage (ex. : Aerospike
+// n'a pas fini son bootstrap, "Node is not yet fully initialized"), il faut
+// donc retenter la construction elle-même.
+func Connect(ctx context.Context, cfg Config, logger *slog.Logger) (Client, error) {
+	backoff := 500 * time.Millisecond
+	const maxBackoff = 30 * time.Second
+	attempt := 0
+
+	for {
+		attempt++
+		c, err := New(cfg, logger)
+		if err == nil {
+			pingCtx, cancel := context.WithTimeout(ctx, 500*time.Millisecond)
+			err = c.Ping(pingCtx)
+			cancel()
+			if err == nil {
+				setUp(true)
+				logger.Info("aerospike: connexion établie", "attempt", attempt)
+				return c, nil
+			}
+			_ = c.Close()
+		}
+		setUp(false)
+		logger.Warn("aerospike: bootstrap en attente",
+			"attempt", attempt, "err", err, "backoff", backoff)
+
+		select {
+		case <-ctx.Done():
+			return nil, fmt.Errorf("aero: bootstrap annulé après %d tentative(s): %w", attempt, ctx.Err())
+		case <-time.After(backoff):
+		}
+		backoff *= 2
+		if backoff > maxBackoff {
+			backoff = maxBackoff
+		}
+	}
+}
+
+// timeoutFrom renvoie le timeout le plus serré entre la valeur par défaut et
+// le deadline éventuel du contexte.
+func timeoutFrom(ctx context.Context, def time.Duration) time.Duration {
+	if deadline, ok := ctx.Deadline(); ok {
+		remaining := time.Until(deadline)
+		switch {
+		case remaining <= 0:
+			return time.Millisecond
+		case remaining < def:
+			return remaining
+		}
+	}
+	return def
+}
+
+func (c *client) readPolicyFor(ctx context.Context) *aerospike.BasePolicy {
+	p := *c.baseRead
+	p.TotalTimeout = timeoutFrom(ctx, c.defaultRead)
+	return &p
+}
+
+func (c *client) writePolicyFor(ctx context.Context, opts WriteOptions) *aerospike.WritePolicy {
+	p := *c.baseWrite
+	p.TotalTimeout = timeoutFrom(ctx, c.defaultWrite)
+
+	switch {
+	case opts.OnlyCreate:
+		p.RecordExistsAction = aerospike.CREATE_ONLY
+	case opts.OnlyUpdate:
+		p.RecordExistsAction = aerospike.UPDATE_ONLY
+	default:
+		p.RecordExistsAction = aerospike.UPDATE
+	}
+
+	switch {
+	case opts.TTL < 0:
+		p.Expiration = 0 // TTLServerDefault : hérite du namespace
+	case opts.TTL == 0:
+		p.Expiration = math.MaxUint32 // TTLDontExpire : persiste
+	default:
+		secs := int64(opts.TTL.Round(time.Second).Seconds())
+		if secs < 1 {
+			secs = 1
+		}
+		p.Expiration = uint32(secs)
+	}
+	return &p
+}
+
+func (c *client) infoPolicyFor(ctx context.Context) *aerospike.InfoPolicy {
+	p := *c.baseInfo
+	p.Timeout = timeoutFrom(ctx, c.baseInfo.Timeout)
+	return &p
+}
+
+// Get implémente Client.
+func (c *client) Get(ctx context.Context, ns, set, key string) (*Record, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	aKey, kerr := aerospike.NewKey(ns, set, key)
+	if kerr != nil {
+		return nil, translateError(kerr)
+	}
+	record, aerr := c.native.Get(c.readPolicyFor(ctx), aKey, ValueBin)
+	if aerr != nil {
+		return nil, translateError(aerr)
+	}
+	if record == nil {
+		return nil, ErrKeyNotFound
+	}
+	return toRecord(record)
+}
+
+// Put implémente Client.
+func (c *client) Put(ctx context.Context, ns, set, key string, value []byte, opts WriteOptions) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	aKey, kerr := aerospike.NewKey(ns, set, key)
+	if kerr != nil {
+		return translateError(kerr)
+	}
+	bins := aerospike.BinMap{ValueBin: value}
+	aerr := c.native.Put(c.writePolicyFor(ctx, opts), aKey, bins)
+	return translateError(aerr)
+}
+
+// Exists implémente Client.
+func (c *client) Exists(ctx context.Context, ns, set, key string) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	aKey, kerr := aerospike.NewKey(ns, set, key)
+	if kerr != nil {
+		return false, translateError(kerr)
+	}
+	ok, aerr := c.native.Exists(c.readPolicyFor(ctx), aKey)
+	if aerr != nil {
+		return false, translateError(aerr)
+	}
+	return ok, nil
+}
+
+// Delete implémente Client.
+func (c *client) Delete(ctx context.Context, ns, set, key string) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	aKey, kerr := aerospike.NewKey(ns, set, key)
+	if kerr != nil {
+		return false, translateError(kerr)
+	}
+	existed, aerr := c.native.Delete(c.writePolicyFor(ctx, WriteOptions{TTL: -1}), aKey)
+	if aerr != nil {
+		return false, translateError(aerr)
+	}
+	return existed, nil
+}
+
+// Touch implémente Client. Met à jour la TTL uniquement si la clé existe.
+func (c *client) Touch(ctx context.Context, ns, set, key string, ttl time.Duration) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	aKey, kerr := aerospike.NewKey(ns, set, key)
+	if kerr != nil {
+		return translateError(kerr)
+	}
+	p := c.writePolicyFor(ctx, WriteOptions{TTL: ttl})
+	p.RecordExistsAction = aerospike.UPDATE_ONLY
+	aerr := c.native.Touch(p, aKey)
+	return translateError(aerr)
+}
+
+// Operate implémente Client.
+func (c *client) Operate(ctx context.Context, ns, set, key string, ops ...Op) (*Record, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if len(ops) == 0 {
+		return nil, errors.New("aero: Operate sans opération")
+	}
+	aKey, kerr := aerospike.NewKey(ns, set, key)
+	if kerr != nil {
+		return nil, translateError(kerr)
+	}
+	record, aerr := c.native.Operate(c.writePolicyFor(ctx, WriteOptions{TTL: -1}), aKey, rawOps(ops)...)
+	if aerr != nil {
+		return nil, translateError(aerr)
+	}
+	if record == nil {
+		return nil, ErrKeyNotFound
+	}
+	return toRecord(record)
+}
+
+// Ping implémente Client : RequestInfo trivial sur un noeud quelconque.
+func (c *client) Ping(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if !c.native.IsConnected() {
+		return ErrTimeout
+	}
+	nodes := c.native.GetNodes()
+	if len(nodes) == 0 {
+		return errors.New("aero: aucun noeud disponible")
+	}
+	_, aerr := nodes[0].RequestInfo(c.infoPolicyFor(ctx), "build")
+	if aerr != nil {
+		return translateError(aerr)
+	}
+	return nil
+}
+
+// Close implémente Client.
+func (c *client) Close() error {
+	c.native.Close()
+	setUp(false)
+	return nil
+}
+
+func toRecord(r *aerospike.Record) (*Record, error) {
+	raw, ok := r.Bins[ValueBin]
+	if !ok {
+		// La clé existe mais pas de bin "v" : on considère la clé vide.
+		return &Record{Value: nil, Generation: r.Generation, Expiration: r.Expiration}, nil
+	}
+	val, err := toBytes(raw)
+	if err != nil {
+		return nil, err
+	}
+	return &Record{
+		Value:      val,
+		Generation: r.Generation,
+		Expiration: r.Expiration,
+	}, nil
+}
+
+func toBytes(v any) ([]byte, error) {
+	switch x := v.(type) {
+	case nil:
+		return nil, nil
+	case []byte:
+		return x, nil
+	case string:
+		return []byte(x), nil
+	case int64:
+		return []byte(strconv.FormatInt(x, 10)), nil
+	case int:
+		return []byte(strconv.Itoa(x)), nil
+	default:
+		return nil, fmt.Errorf("aero: type de bin inattendu %T", v)
+	}
+}

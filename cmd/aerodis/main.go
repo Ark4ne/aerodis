@@ -1,7 +1,7 @@
 // Commande aerodis — bridge RESP3 → Aerospike.
 //
 // L'entrypoint est volontairement minimal : parse des flags, installation
-// du gestionnaire de signaux, délégation à internal/server (ajouté en EPIC 01+).
+// du gestionnaire de signaux, délégation à internal/server.
 package main
 
 import (
@@ -11,6 +11,9 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+
+	"github.com/ark4ne/aerodis/internal/config"
+	"github.com/ark4ne/aerodis/internal/server"
 )
 
 func main() {
@@ -21,17 +24,14 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	if err := run(ctx, *configPath); err != nil {
+	cfg, err := config.Load(*configPath)
+	if err != nil {
 		fmt.Fprintln(os.Stderr, "aerodis:", err)
 		os.Exit(1)
 	}
-}
 
-// run sera remplacé par server.Run(ctx, cfg) à partir de l'EPIC 01.
-func run(ctx context.Context, configPath string) error {
-	fmt.Fprintf(os.Stderr, "aerodis: squelette EPIC-00 — config=%q\n", configPath)
-	fmt.Fprintln(os.Stderr, "aerodis: la logique serveur sera câblée en EPIC 01+")
-	<-ctx.Done()
-	fmt.Fprintln(os.Stderr, "aerodis: arrêt")
-	return nil
+	if err := server.Run(ctx, cfg); err != nil {
+		fmt.Fprintln(os.Stderr, "aerodis:", err)
+		os.Exit(1)
+	}
 }

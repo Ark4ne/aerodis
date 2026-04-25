@@ -1,7 +1,34 @@
 # Configuration d'exemple Aerodis.
-# Tous les champs peuvent être surchargés par variables d'env AERODIS_*.
-# Ex: AERODIS_AEROSPIKE_NAMESPACE=reddlx
-# Le schéma final sera figé en EPIC 01 (US-01.1).
+#
+# Overrides par variables d'environnement (préfixe AERODIS_) :
+#   AERODIS_SERVER_BIND                 → server.bind
+#   AERODIS_SERVER_PORT                 → server.port
+#   AERODIS_SERVER_MAX_CONNECTIONS      → server.max_connections
+#   AERODIS_SERVER_READ_TIMEOUT         → server.read_timeout
+#   AERODIS_SERVER_WRITE_TIMEOUT        → server.write_timeout
+#   AERODIS_SERVER_SHUTDOWN_TIMEOUT     → server.shutdown_timeout
+#
+#   AERODIS_AEROSPIKE_HOSTS             → aerospike.hosts (format "host1:3000,host2:3000")
+#   AERODIS_AEROSPIKE_NAMESPACE         → aerospike.namespace
+#   AERODIS_AEROSPIKE_DEFAULT_SET       → aerospike.default_set
+#   AERODIS_AEROSPIKE_USER              → aerospike.auth.user
+#   AERODIS_AEROSPIKE_PASSWORD          → aerospike.auth.password
+#   AERODIS_AEROSPIKE_CONNECT_TIMEOUT   → aerospike.timeouts.connect
+#   AERODIS_AEROSPIKE_READ_TIMEOUT      → aerospike.timeouts.read
+#   AERODIS_AEROSPIKE_WRITE_TIMEOUT     → aerospike.timeouts.write
+#   AERODIS_AEROSPIKE_MAX_CONNS         → aerospike.pool.max_connections_per_node
+#   AERODIS_AEROSPIKE_MIN_CONNS         → aerospike.pool.min_connections_per_node
+#
+#   AERODIS_KEYMAP_STRATEGY             → keymap.strategy (flat | prefix_split)
+#   AERODIS_KEYMAP_SEPARATOR            → keymap.separator
+#   AERODIS_KEYMAP_FALLBACK_SET         → keymap.fallback_set
+#
+#   AERODIS_LOGGING_LEVEL               → logging.level
+#   AERODIS_LOGGING_FORMAT              → logging.format
+#
+#   AERODIS_METRICS_ENABLED             → metrics.enabled
+#   AERODIS_METRICS_BIND                → metrics.bind
+#   AERODIS_METRICS_PORT                → metrics.port
 
 server:
   bind: "0.0.0.0"
@@ -29,9 +56,10 @@ aerospike:
     min_connections_per_node: 10
 
 keymap:
-  strategy: "prefix_split"  # "flat" | "prefix_split"
+  strategy: "prefix_split"   # "flat" | "prefix_split"
   separator: ":"
   fallback_set: "kv"
+  # allowed_sets: ["post", "user"]   # optionnel ; vide ⇒ tous les préfixes promus
 
 logging:
   level: "info"    # debug | info | warn | error

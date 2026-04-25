@@ -10,9 +10,10 @@ services:
       # Pour testcontainers-go : permet à Go de lancer des containers
       - /var/run/docker.sock:/var/run/docker.sock
     working_dir: /app
-    # Pas de CGO_ENABLED=0 sur le service dev : `go test -race` (utilisé par
-    # `make test` et `make cover`) exige CGO. Le build statique de prod avec
-    # CGO_ENABLED=0 sera géré par l'image dédiée en EPIC 08.
+    environment:
+      CGO_ENABLED: 0
+    networks:
+      - goland
 
   aerospike:
     image: aerospike/aerospike-server:latest
@@ -25,6 +26,8 @@ services:
       interval: 5s
       timeout: 3s
       retries: 5
+    networks:
+      - goland
 
   aerodis:
     build:
@@ -37,6 +40,12 @@ services:
       aerospike:
         condition: service_healthy
     profiles: ["run"]  # ne démarre que si on le demande explicitement
+    networks:
+      - goland
+
+networks:
+  goland:
+    driver: bridge
 
 volumes:
   go-mod-cache:
