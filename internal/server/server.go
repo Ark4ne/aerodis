@@ -19,10 +19,14 @@ import (
 	"github.com/ark4ne/aerodis/internal/resp"
 )
 
-// Version est exposé par la commande HELLO et la métrique build_info.
-// Surchargé via -ldflags "-X github.com/ark4ne/aerodis/internal/server.Version=<tag>"
-// au packaging (EPIC 08).
-var Version = "0.1.0-dev"
+// Version, Commit et BuildDate sont injectés via -ldflags au packaging
+// (cf. .goreleaser.yaml et .gitlab-ci.yml). Ils alimentent la commande HELLO,
+// la métrique build_info et la sortie de `aerodis --version`.
+var (
+	Version   = "0.1.0-dev"
+	Commit    = "none"
+	BuildDate = "unknown"
+)
 
 // Run câble les composants d'Aerodis et bloque jusqu'à ce que ctx soit annulé.
 func Run(ctx context.Context, cfg *config.Config) error {
@@ -120,10 +124,11 @@ func Run(ctx context.Context, cfg *config.Config) error {
 	// Serveur HTTP /metrics + /healthz (optionnel selon config).
 	if cfg.Metrics.Enabled {
 		api := &httpapi.Server{
-			Addr:     fmt.Sprintf("%s:%d", cfg.Metrics.Bind, cfg.Metrics.Port),
-			Logger:   logger.With("component", "httpapi"),
-			Registry: metrics.Registry(),
-			Health:   client,
+			Addr:        fmt.Sprintf("%s:%d", cfg.Metrics.Bind, cfg.Metrics.Port),
+			Logger:      logger.With("component", "httpapi"),
+			Registry:    metrics.Registry(),
+			Health:      client,
+			EnablePprof: cfg.Debug.Pprof.Enabled,
 		}
 		go func() {
 			if err := api.Run(ctx, cfg.Server.ShutdownTimeout); err != nil {
@@ -153,6 +158,14 @@ func Run(ctx context.Context, cfg *config.Config) error {
 		Stats:    stats,
 		Listener: listener,
 	}
+
+	// Notification systemd : READY=1 dès que le listener accepte des connexions.
+	// No-op hors d'une unit Type=notify (NOTIFY_SOCKET non défini).
+	if notifySystemd("READY=1\nSTATUS=listening on " + respAddr) {
+		logger.Info("systemd: READY=1 envoyé")
+	}
+	defer notifySystemd("STOPPING=1")
+
 	return respServer.Run(ctx, cfg.Server.ShutdownTimeout)
 }
 

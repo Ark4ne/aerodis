@@ -19,7 +19,14 @@ import (
 func main() {
 	configPath := flag.String("config", "",
 		"chemin vers le fichier YAML (défaut: /etc/aerodis/aerodis.yaml puis ./configs/aerodis.yaml)")
+	showVersion := flag.Bool("version", false, "affiche la version puis quitte")
 	flag.Parse()
+
+	if *showVersion {
+		fmt.Printf("aerodis %s\n  commit:     %s\n  build_date: %s\n",
+			server.Version, server.Commit, server.BuildDate)
+		return
+	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()

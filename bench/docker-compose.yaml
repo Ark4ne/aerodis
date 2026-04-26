@@ -1,0 +1,48 @@
+# Stack de bench : Aerospike, Aerodis, Redis natif, et un container outillé
+# avec redis-benchmark. Reste isolé du reste du projet pour ne pas pourrir
+# les ports de la machine.
+#
+# Usage : `bench/run.sh` (qui s'occupe du lifecycle).
+
+services:
+  aerospike:
+    image: aerospike/aerospike-server:latest
+    environment:
+      DEFAULT_TTL: "0"
+      NSUP_PERIOD: "60"
+      NAMESPACE: reddlx
+    healthcheck:
+      test: ["CMD-SHELL", "asinfo -v build || exit 1"]
+      interval: 2s
+      timeout: 1s
+      retries: 30
+
+  aerodis:
+    build:
+      context: ..
+      dockerfile: docker/dev/Dockerfile
+    command: >
+      sh -c "
+        cd /workspace &&
+        go build -trimpath -o /tmp/aerodis ./cmd/aerodis &&
+        /tmp/aerodis --config /workspace/bench/aerodis.yaml
+      "
+    volumes:
+      - ..:/workspace
+    depends_on:
+      aerospike:
+        condition: service_healthy
+
+  redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+
+  bench:
+    image: redis:7-alpine
+    depends_on:
+      - aerodis
+      - redis
+    volumes:
+      - ./results:/results
+      - ./run-bench.sh:/run-bench.sh:ro
+    entrypoint: ["/bin/sh", "/run-bench.sh"]

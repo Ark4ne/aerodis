@@ -1,0 +1,83 @@
+# GoReleaser — configuration de packaging Aerodis.
+#
+# Usage local :
+#   goreleaser release --snapshot --clean   # tagless, dist/ régénéré
+#   goreleaser release --clean              # nécessite un tag git
+#
+# Le pipeline CI (.gitlab-ci.yml) appelle `goreleaser release --clean` sur
+# tag `v*`. La version est injectée dans le binaire via -ldflags ; vérifiable
+# en exécutant `aerodis --version`.
+
+version: 2
+
+project_name: aerodis
+
+before:
+  hooks:
+    - go mod download
+
+builds:
+  - id: aerodis
+    main: ./cmd/aerodis
+    binary: aerodis
+    env:
+      - CGO_ENABLED=0
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w
+      - -X github.com/ark4ne/aerodis/internal/server.Version={{.Version}}
+      - -X github.com/ark4ne/aerodis/internal/server.Commit={{.Commit}}
+      - -X github.com/ark4ne/aerodis/internal/server.BuildDate={{.Date}}
+    goos:
+      - linux
+      - darwin
+    goarch:
+      - amd64
+      - arm64
+    ignore:
+      # darwin/amd64 inutile en v1 : la cible darwin sert uniquement aux devs
+      # Mac (Apple Silicon). On garde linux/{amd64,arm64} pour la prod.
+      - goos: darwin
+        goarch: amd64
+
+archives:
+  - id: default
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    formats: [tar.gz]
+    files:
+      - LICENSE
+      - README.md
+      - configs/aerodis.example.yaml
+      - deploy/systemd/aerodis.service
+      - deploy/install.sh
+
+checksum:
+  name_template: "checksums.txt"
+  algorithm: sha256
+
+snapshot:
+  version_template: "{{ incpatch .Version }}-snapshot-{{ .ShortCommit }}"
+
+changelog:
+  sort: asc
+  use: git
+  groups:
+    - title: Features
+      regexp: '^.*?feat(\([[:word:]]+\))??!?:.+$'
+      order: 0
+    - title: Bug fixes
+      regexp: '^.*?fix(\([[:word:]]+\))??!?:.+$'
+      order: 1
+    - title: Others
+      order: 999
+  filters:
+    exclude:
+      - "^docs:"
+      - "^test:"
+      - "^chore:"
+
+release:
+  draft: false
+  prerelease: auto
+  name_template: "Aerodis {{.Tag}}"

@@ -34,6 +34,19 @@ type Config struct {
 	Keymap    KeymapConfig    `koanf:"keymap"`
 	Logging   LoggingConfig   `koanf:"logging"`
 	Metrics   MetricsConfig   `koanf:"metrics"`
+	Debug     DebugConfig     `koanf:"debug"`
+}
+
+// DebugConfig active les outils de diagnostic prod (EPIC 08 US-08.6).
+// Les endpoints exposés ici partagent le même bind que Metrics — par défaut
+// 127.0.0.1 — pour éviter toute exposition publique accidentelle.
+type DebugConfig struct {
+	Pprof PprofConfig `koanf:"pprof"`
+}
+
+// PprofConfig : profilage runtime via /debug/pprof/*.
+type PprofConfig struct {
+	Enabled bool `koanf:"enabled"`
 }
 
 // ServerConfig régit le listener RESP (EPIC 02+).
@@ -177,6 +190,8 @@ func Defaults() map[string]any {
 		"metrics.enabled": true,
 		"metrics.bind":    "127.0.0.1",
 		"metrics.port":    9121,
+
+		"debug.pprof.enabled": false,
 	}
 }
 
@@ -224,6 +239,8 @@ var envBindings = map[string]string{
 	"AERODIS_METRICS_ENABLED": "metrics.enabled",
 	"AERODIS_METRICS_BIND":    "metrics.bind",
 	"AERODIS_METRICS_PORT":    "metrics.port",
+
+	"AERODIS_DEBUG_PPROF_ENABLED": "debug.pprof.enabled",
 }
 
 // Load charge la configuration selon la stratégie documentée au package.

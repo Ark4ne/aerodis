@@ -26,7 +26,7 @@ func (f *fakePinger) Ping(_ context.Context) error {
 }
 
 // startServer démarre le httpapi sur 127.0.0.1:0 et renvoie l'URL + cancel.
-func startServer(t *testing.T, p *fakePinger) (string, *Server, func()) {
+func startServer(t *testing.T, p *fakePinger, opts ...func(*Server)) (string, *Server, func()) {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -43,6 +43,9 @@ func startServer(t *testing.T, p *fakePinger) (string, *Server, func()) {
 		Health:         p,
 		HealthCacheTTL: 50 * time.Millisecond,
 		HealthTimeout:  500 * time.Millisecond,
+	}
+	for _, o := range opts {
+		o(srv)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
@@ -129,6 +132,27 @@ func TestHealthz_Live_AlwaysOK(t *testing.T) {
 	code, body := get(t, url+"/healthz/live")
 	if code != 200 || body != "ok" {
 		t.Errorf("liveness ne devrait pas dépendre d'Aerospike: code=%d body=%q", code, body)
+	}
+}
+
+func TestPprof_DisabledByDefault(t *testing.T) {
+	url, _, stop := startServer(t, &fakePinger{})
+	defer stop()
+	code, _ := get(t, url+"/debug/pprof/heap")
+	if code != 404 {
+		t.Errorf("pprof désactivé devrait renvoyer 404, got %d", code)
+	}
+}
+
+func TestPprof_Enabled(t *testing.T) {
+	url, _, stop := startServer(t, &fakePinger{}, func(s *Server) { s.EnablePprof = true })
+	defer stop()
+	code, body := get(t, url+"/debug/pprof/heap?debug=1")
+	if code != 200 {
+		t.Fatalf("code=%d body=%q", code, body)
+	}
+	if !strings.Contains(body, "heap profile") && !strings.Contains(body, "# runtime.MemStats") {
+		t.Errorf("contenu pprof inattendu: %q", body[:min(200, len(body))])
 	}
 }
 

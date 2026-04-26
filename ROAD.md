@@ -191,8 +191,32 @@ Repo, outillage, conventions, CI.
 - Hors scope EPIC-07 : Laravel **Queue** (BRPOP/LPUSH/ZADD non couverts en v1) — garder un Redis natif pour Horizon. Stratégie mixte documentée dans `docs/laravel-migration.md` §5.
 - Le test de charge `scenario.php` est piloté par env (`WORKERS`, `DURATION`, `ID_POOL`) ; sortie inclut p50/p95/p99 latence par commande. Baseline matériel à publier après premier run sur la machine de référence.
 
-## EPIC 08 — Production Readiness [ ]
+## EPIC 08 — Production Readiness [~]
 
-- [ ] Bench ≥ 80% perf Redis natif sur `GET/SET/EXISTS/DEL`
-- [ ] Unit systemd + packaging
-- [ ] Runbook ops
+Code & artefacts livrés ; les cases « validation terrain » (1 semaine staging,
+bench chiffré sur la machine de référence, simulations de panne) restent à
+cocher au moment de la release `v1.0.0`.
+
+- [x] US-08.1 — Pipeline release goreleaser (`.goreleaser.yaml`, `--version`, ldflags)
+- [x] US-08.2 — Unité systemd `Type=notify` + `deploy/install.sh` + sd_notify natif
+- [x] US-08.3 — Bench `bench/run.sh` (Aerospike + Aerodis + Redis + redis-benchmark)
+- [x] US-08.4 — Stratégie REDDLX (`docs/deployment-reddlx.md`, `scripts/dual-write-check.sh`)
+- [x] US-08.5 — Runbook ops (`docs/runbook.md`)
+- [x] US-08.6 — Endpoint pprof gardé par `cfg.Debug.Pprof.Enabled` (off par défaut)
+- [x] US-08.7 — Intégration Netdata (`deploy/netdata/redis.conf` + README, deux chemins)
+- [x] US-08.8 — Checklist release (`docs/v1-release-checklist.md`)
+
+**Definition of Done EPIC**
+- [x] Binaire reproductible via goreleaser (multi-arch + checksums + changelog)
+- [x] Unité systemd fonctionnelle (`READY=1` natif, hardening exec systemd)
+- [x] Runbook qui couvre les incidents typiques + actions standard
+- [ ] Bench chiffré vs Redis natif documenté (nécessite la machine de référence — cf. checklist v1)
+- [ ] Déployé en staging REDDLX et validé 1 semaine sans régression
+
+**Notes**
+- `internal/server/sdnotify.go` envoie `READY=1` / `STOPPING=1` en parlant directement au `NOTIFY_SOCKET` — évite la dépendance à `coreos/go-systemd` (no-op silencieux hors systemd).
+- `Version`, `Commit`, `BuildDate` injectés via `-ldflags` ciblent `internal/server` ; goreleaser et `.gitlab-ci.yml` partagent le même mapping. `aerodis --version` est l'invariant de vérification.
+- pprof partage le mux `/metrics` (même bind = `127.0.0.1` par défaut) ; URL `/debug/pprof/*`. Bind public ⇒ ne JAMAIS activer pprof (avertissement posé dans la config d'exemple et dans le runbook).
+- `make bench` enchaîne `bench/run.sh` ; le rapport markdown sort en `bench/results/<date>/report.md`. Non-bloquant en CI (hardware stable requis).
+- `scripts/dual-write-check.sh` exit non-zéro uniquement sur `DIFFER` (valeur), pas sur `MISSING`/`TTL_DIFFER` qui peuvent venir d'expirations naturelles pendant le scan — utilisable en cron de surveillance.
+- La checklist `docs/v1-release-checklist.md` est gardée hors `README` (signée à la release, archivée ensuite ; ne pas réutiliser pour v1.1).

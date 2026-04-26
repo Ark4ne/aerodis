@@ -1,0 +1,31 @@
+server:
+  bind: "0.0.0.0"
+  port: 6379           # interne au compose ; côté host on accède via le service "aerodis"
+  max_connections: 10000
+  shutdown_timeout: 5s
+
+aerospike:
+  hosts:
+    - host: "aerospike"
+      port: 3000
+  namespace: "reddlx"
+  default_set: "kv"
+  timeouts:
+    connect: 1s
+    read: 500ms
+    write: 500ms
+  pool:
+    max_connections_per_node: 300
+    min_connections_per_node: 10
+
+keymap:
+  strategy: "flat"
+  separator: ":"
+  fallback_set: "kv"
+
+logging:
+  level: "warn"
+  format: "json"
+
+metrics:
+  enabled: false

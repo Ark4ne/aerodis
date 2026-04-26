@@ -36,6 +36,8 @@
 #   AERODIS_METRICS_ENABLED             → metrics.enabled
 #   AERODIS_METRICS_BIND                → metrics.bind
 #   AERODIS_METRICS_PORT                → metrics.port
+#
+#   AERODIS_DEBUG_PPROF_ENABLED         → debug.pprof.enabled
 
 server:
   bind: "0.0.0.0"
@@ -90,3 +92,10 @@ metrics:
   enabled: true
   bind: "127.0.0.1"
   port: 9121
+
+debug:
+  pprof:
+    # /debug/pprof/* exposé sur le bind metrics. Désactivé par défaut :
+    # à n'activer qu'en bind localhost (cf. metrics.bind) — ne JAMAIS exposer
+    # publiquement, car les profils incluent stacks et adresses mémoire.
+    enabled: false

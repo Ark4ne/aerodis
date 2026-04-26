@@ -13,7 +13,7 @@ GOIMPORTS_VERSION     := latest
 
 .DEFAULT_GOAL := help
 
-.PHONY: help setup build test test-integration test-all smoke e2e lint fmt cover run clean tools
+.PHONY: help setup build test test-integration test-all smoke e2e bench lint fmt cover run clean tools release-snapshot
 
 help: ## Affiche cette aide
 	@awk 'BEGIN {FS = ":.*?## "} /^[a-zA-Z_-]+:.*?## / {printf "  \033[36m%-20s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -39,7 +39,13 @@ e2e: ## End-to-end Laravel (phpredis + artisan aerodis:smoke)
 	cd test/e2e && $(DC) up --build --abort-on-container-exit --exit-code-from php
 	cd test/e2e && $(DC) down -v
 
-test-all: test test-integration smoke e2e ## Tous les tests
+bench: ## Bench Aerodis vs Redis natif (Docker requis ; cf. bench/README.md)
+	./bench/run.sh
+
+release-snapshot: ## Build une release goreleaser snapshot dans dist/ (pas de tag requis)
+	$(DEV) sh -c "go install github.com/goreleaser/goreleaser/v2@latest && goreleaser release --snapshot --clean --skip=publish"
+
+test-all: test test-integration smoke e2e ## Run all tests
 
 lint: ## golangci-lint run
 	$(DEV) golangci-lint run

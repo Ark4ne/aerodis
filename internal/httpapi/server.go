@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/http/pprof"
 	"sync"
 	"time"
 
@@ -46,6 +47,11 @@ type Server struct {
 	// avant ListenAndServe. Utilisé en test pour synchroniser sur le port effectif.
 	ReadyCh chan<- string
 
+	// EnablePprof monte /debug/pprof/* sur le même mux que /metrics (EPIC 08
+	// US-08.6). Désactivé par défaut : éviter d'exposer accidentellement les
+	// profils. À n'activer qu'en bind localhost (cf. cfg.Metrics.Bind).
+	EnablePprof bool
+
 	cache healthCache
 }
 
@@ -73,6 +79,18 @@ func (s *Server) Run(ctx context.Context, shutdownTimeout time.Duration) error {
 	mux.HandleFunc("/healthz", s.healthz)
 	mux.HandleFunc("/healthz/live", s.live)
 	mux.HandleFunc("/healthz/ready", s.ready)
+
+	if s.EnablePprof {
+		// net/http/pprof installe sur DefaultServeMux à l'init ; on enregistre
+		// explicitement sur notre mux pour ne pas dépendre d'un état global.
+		mux.HandleFunc("/debug/pprof/", pprof.Index)
+		mux.HandleFunc("/debug/pprof/cmdline", pprof.Cmdline)
+		mux.HandleFunc("/debug/pprof/profile", pprof.Profile)
+		mux.HandleFunc("/debug/pprof/symbol", pprof.Symbol)
+		mux.HandleFunc("/debug/pprof/trace", pprof.Trace)
+		s.Logger.Warn("httpapi: pprof activé", "addr", s.Addr,
+			"warn", "n'exposer qu'en bind localhost")
+	}
 
 	httpSrv := &http.Server{
 		Addr:              s.Addr,
