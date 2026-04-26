@@ -149,6 +149,29 @@ func TestLoad_MissingFile(t *testing.T) {
 	}
 }
 
+func TestLoad_AuthAndTLS_FromEnv(t *testing.T) {
+	clearEnv(t)
+	t.Setenv("AERODIS_SERVER_AUTH_PASSWORD", "s3cret")
+	t.Setenv("AERODIS_SERVER_TLS_ENABLED", "true")
+	t.Setenv("AERODIS_SERVER_TLS_CERT_FILE", "/tmp/cert.pem")
+	t.Setenv("AERODIS_SERVER_TLS_KEY_FILE", "/tmp/key.pem")
+	t.Setenv("AERODIS_SERVER_TLS_MIN_VERSION", "1.2")
+
+	cfg, err := Load("")
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.Server.Auth.Password != "s3cret" {
+		t.Errorf("password=%q", cfg.Server.Auth.Password)
+	}
+	if !cfg.Server.TLS.Enabled || cfg.Server.TLS.CertFile != "/tmp/cert.pem" || cfg.Server.TLS.MinVersion != "1.2" {
+		t.Errorf("tls=%+v", cfg.Server.TLS)
+	}
+	if cfg.Server.Auth.RateLimit.MaxAttempts != 10 || cfg.Server.Auth.RateLimit.Window != time.Minute {
+		t.Errorf("rate_limit défaut=%+v", cfg.Server.Auth.RateLimit)
+	}
+}
+
 func TestLoad_EnvOverride(t *testing.T) {
 	clearEnv(t)
 	t.Setenv("AERODIS_AEROSPIKE_NAMESPACE", "overridden")
@@ -226,6 +249,28 @@ func TestValidate(t *testing.T) {
 			c.Metrics.Enabled = true
 			c.Metrics.Port = 0
 		}, true},
+		{"tls activé sans cert", func(c *Config) {
+			c.Server.TLS.Enabled = true
+			c.Server.TLS.CertFile = ""
+			c.Server.TLS.KeyFile = "k"
+		}, true},
+		{"tls activé sans key", func(c *Config) {
+			c.Server.TLS.Enabled = true
+			c.Server.TLS.CertFile = "c"
+			c.Server.TLS.KeyFile = ""
+		}, true},
+		{"tls activé min_version invalide", func(c *Config) {
+			c.Server.TLS.Enabled = true
+			c.Server.TLS.CertFile = "c"
+			c.Server.TLS.KeyFile = "k"
+			c.Server.TLS.MinVersion = "1.0"
+		}, true},
+		{"tls activé valide", func(c *Config) {
+			c.Server.TLS.Enabled = true
+			c.Server.TLS.CertFile = "c"
+			c.Server.TLS.KeyFile = "k"
+			c.Server.TLS.MinVersion = "1.3"
+		}, false},
 	}
 
 	for _, tc := range cases {

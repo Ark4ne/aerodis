@@ -7,6 +7,13 @@
 #   AERODIS_SERVER_READ_TIMEOUT         → server.read_timeout
 #   AERODIS_SERVER_WRITE_TIMEOUT        → server.write_timeout
 #   AERODIS_SERVER_SHUTDOWN_TIMEOUT     → server.shutdown_timeout
+#   AERODIS_SERVER_AUTH_PASSWORD        → server.auth.password
+#   AERODIS_SERVER_AUTH_RATE_LIMIT_*    → server.auth.rate_limit.{max_attempts,window,block_duration}
+#   AERODIS_SERVER_TLS_ENABLED          → server.tls.enabled
+#   AERODIS_SERVER_TLS_CERT_FILE        → server.tls.cert_file
+#   AERODIS_SERVER_TLS_KEY_FILE         → server.tls.key_file
+#   AERODIS_SERVER_TLS_CLIENT_CA_FILE   → server.tls.client_ca_file
+#   AERODIS_SERVER_TLS_MIN_VERSION      → server.tls.min_version
 #
 #   AERODIS_AEROSPIKE_HOSTS             → aerospike.hosts (format "host1:3000,host2:3000")
 #   AERODIS_AEROSPIKE_NAMESPACE         → aerospike.namespace
@@ -37,6 +44,20 @@ server:
   read_timeout: 5s
   write_timeout: 5s
   shutdown_timeout: 30s
+  auth:
+    # Password vide = pas d'auth requise (mode dev). Sinon, toute commande
+    # hors PING/AUTH/HELLO/QUIT/COMMAND/RESET exige AUTH au préalable.
+    password: ""
+    rate_limit:
+      max_attempts: 10        # tentatives AUTH échouées par IP
+      window: 1m              # fenêtre glissante
+      block_duration: 1m      # durée du blocage après seuil franchi
+  tls:
+    enabled: false
+    cert_file: ""             # /etc/aerodis/tls/cert.pem
+    key_file: ""              # /etc/aerodis/tls/key.pem
+    client_ca_file: ""        # optionnel : active mTLS si renseigné
+    min_version: "1.3"        # 1.2 | 1.3
 
 aerospike:
   hosts:

@@ -44,6 +44,32 @@ type ServerConfig struct {
 	ReadTimeout     time.Duration `koanf:"read_timeout"`
 	WriteTimeout    time.Duration `koanf:"write_timeout"`
 	ShutdownTimeout time.Duration `koanf:"shutdown_timeout"`
+	Auth            AuthConfig    `koanf:"auth"`
+	TLS             TLSConfig     `koanf:"tls"`
+}
+
+// AuthConfig pilote l'authentification RESP (EPIC 06). Password vide = pas
+// d'auth requise (mode dev).
+type AuthConfig struct {
+	Password  string              `koanf:"password"`
+	RateLimit AuthRateLimitConfig `koanf:"rate_limit"`
+}
+
+// AuthRateLimitConfig limite les tentatives AUTH par IP. Désactivé si
+// MaxAttempts <= 0.
+type AuthRateLimitConfig struct {
+	MaxAttempts   int           `koanf:"max_attempts"`
+	Window        time.Duration `koanf:"window"`
+	BlockDuration time.Duration `koanf:"block_duration"`
+}
+
+// TLSConfig configure l'option TLS du listener RESP (EPIC 06 US-06.4).
+type TLSConfig struct {
+	Enabled      bool   `koanf:"enabled"`
+	CertFile     string `koanf:"cert_file"`
+	KeyFile      string `koanf:"key_file"`
+	ClientCAFile string `koanf:"client_ca_file"`
+	MinVersion   string `koanf:"min_version"`
 }
 
 // AerospikeHost est un endpoint cluster Aerospike.
@@ -119,6 +145,17 @@ func Defaults() map[string]any {
 		"server.write_timeout":    "5s",
 		"server.shutdown_timeout": "30s",
 
+		"server.auth.password":                  "",
+		"server.auth.rate_limit.max_attempts":   10,
+		"server.auth.rate_limit.window":         "1m",
+		"server.auth.rate_limit.block_duration": "1m",
+
+		"server.tls.enabled":        false,
+		"server.tls.cert_file":      "",
+		"server.tls.key_file":       "",
+		"server.tls.client_ca_file": "",
+		"server.tls.min_version":    "1.3",
+
 		"aerospike.hosts": []map[string]any{
 			{"host": "127.0.0.1", "port": 3000},
 		},
@@ -155,6 +192,17 @@ var envBindings = map[string]string{
 	"AERODIS_SERVER_READ_TIMEOUT":     "server.read_timeout",
 	"AERODIS_SERVER_WRITE_TIMEOUT":    "server.write_timeout",
 	"AERODIS_SERVER_SHUTDOWN_TIMEOUT": "server.shutdown_timeout",
+
+	"AERODIS_SERVER_AUTH_PASSWORD":                  "server.auth.password",
+	"AERODIS_SERVER_AUTH_RATE_LIMIT_MAX_ATTEMPTS":   "server.auth.rate_limit.max_attempts",
+	"AERODIS_SERVER_AUTH_RATE_LIMIT_WINDOW":         "server.auth.rate_limit.window",
+	"AERODIS_SERVER_AUTH_RATE_LIMIT_BLOCK_DURATION": "server.auth.rate_limit.block_duration",
+
+	"AERODIS_SERVER_TLS_ENABLED":        "server.tls.enabled",
+	"AERODIS_SERVER_TLS_CERT_FILE":      "server.tls.cert_file",
+	"AERODIS_SERVER_TLS_KEY_FILE":       "server.tls.key_file",
+	"AERODIS_SERVER_TLS_CLIENT_CA_FILE": "server.tls.client_ca_file",
+	"AERODIS_SERVER_TLS_MIN_VERSION":    "server.tls.min_version",
 
 	"AERODIS_AEROSPIKE_NAMESPACE":       "aerospike.namespace",
 	"AERODIS_AEROSPIKE_DEFAULT_SET":     "aerospike.default_set",
@@ -327,6 +375,20 @@ func (c *Config) Validate() error {
 	case "", "text", "json":
 	default:
 		errs = append(errs, fmt.Sprintf("logging.format %q inconnu", c.Logging.Format))
+	}
+
+	if c.Server.TLS.Enabled {
+		if c.Server.TLS.CertFile == "" {
+			errs = append(errs, "server.tls.cert_file requis quand TLS est activé")
+		}
+		if c.Server.TLS.KeyFile == "" {
+			errs = append(errs, "server.tls.key_file requis quand TLS est activé")
+		}
+		switch c.Server.TLS.MinVersion {
+		case "", "1.2", "1.3":
+		default:
+			errs = append(errs, fmt.Sprintf("server.tls.min_version %q inconnu (1.2|1.3)", c.Server.TLS.MinVersion))
+		}
 	}
 
 	if c.Metrics.Enabled {

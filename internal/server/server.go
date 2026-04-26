@@ -79,10 +79,26 @@ func Run(ctx context.Context, cfg *config.Config) error {
 	}
 	registry.SetWrapper(wrapper.Wrap)
 
+	// EPIC 06 : auth (password unique). RequireAuth chaîne sa garde sur le
+	// wrapper d'instrumentation : NOAUTH passe donc par les logs/métriques.
+	authLimiter := commands.NewAuthRateLimiter(
+		cfg.Server.Auth.RateLimit.MaxAttempts,
+		cfg.Server.Auth.RateLimit.Window,
+		cfg.Server.Auth.RateLimit.BlockDuration,
+	)
+	auth := &commands.Auth{
+		Password: cfg.Server.Auth.Password,
+		Logger:   logger.With("component", "auth"),
+		Limiter:  authLimiter,
+	}
+	commands.RequireAuth(registry, cfg.Server.Auth.Password)
+	auth.Register(registry)
+
 	(&commands.Meta{
 		ServerName: "aerodis",
 		Version:    Version,
 		Tracker:    tracker,
+		Auth:       auth,
 	}).Register(registry)
 	(&commands.KV{
 		Aero:       client,
@@ -116,12 +132,26 @@ func Run(ctx context.Context, cfg *config.Config) error {
 		}()
 	}
 
+	tlsCfg, err := resp.BuildTLSConfig(cfg.Server.TLS)
+	if err != nil {
+		return fmt.Errorf("server: tls: %w", err)
+	}
+	respAddr := fmt.Sprintf("%s:%d", cfg.Server.Bind, cfg.Server.Port)
+	listener, err := resp.Listen(respAddr, tlsCfg)
+	if err != nil {
+		return fmt.Errorf("server: listen %q: %w", respAddr, err)
+	}
+	if tlsCfg != nil {
+		logger.Info("resp: TLS activé", "min_version", cfg.Server.TLS.MinVersion, "mtls", cfg.Server.TLS.ClientCAFile != "")
+	}
+
 	respServer := &resp.Server{
-		Addr:     fmt.Sprintf("%s:%d", cfg.Server.Bind, cfg.Server.Port),
+		Addr:     respAddr,
 		Logger:   logger.With("component", "resp"),
 		Registry: registry,
 		Tracker:  tracker,
 		Stats:    stats,
+		Listener: listener,
 	}
 	return respServer.Run(ctx, cfg.Server.ShutdownTimeout)
 }

@@ -4,7 +4,7 @@ Suivi d'avancement des EPICs et User Stories. Les specs détaillées sont dans `
 
 Légende : `[x]` terminé · `[~]` en cours · `[ ]` à faire.
 
-Dernière mise à jour : 2026-04-24.
+Dernière mise à jour : 2026-04-26.
 
 ---
 
@@ -151,10 +151,25 @@ Repo, outillage, conventions, CI.
 - `GETDEL` non atomique en v1 : Get + Delete séquentiels (Aerospike n'a pas de `DeleteOp` dans `Operate`). Race tolérée (pertinente surtout pour le pattern cache `Cache::pull()`).
 - `KEEPTTL` lors d'un INCR : on conserve la TTL existante de la clé (sinon chaque INCR la réinitialiserait, divergeant de Redis).
 
-## EPIC 06 — Authentication & Security [ ]
+## EPIC 06 — Authentication & Security [x]
 
-- [ ] `AUTH` + ACLs minimales
-- [ ] TLS
+- [x] US-06.1 — `AUTH` (single password, comparaison `subtle.ConstantTimeCompare`)
+- [x] US-06.2 — Garde `requireAuth` sur le Registry, whitelist PING/AUTH/HELLO/QUIT/COMMAND/RESET, bypass total quand password vide
+- [x] US-06.3 — `HELLO AUTH user pwd` réutilise la logique d'auth (un seul round-trip côté go-redis)
+- [x] US-06.4 — TLS optionnel (`tls.Listen`), TLS 1.3 par défaut, mTLS si `client_ca_file` non vide
+- [x] US-06.5 — Rate limit AUTH par IP (sliding window, blocage configurable)
+
+**Definition of Done EPIC**
+- [x] `make test` vert (`internal/commands/auth_test.go`, `internal/resp/tls_test.go`, configs étendus)
+- [x] `make test-integration` vert sur `test/integration/resp/auth_test.go` (AUTH ON/OFF, NOAUTH avant auth, PING en whitelist, TLS self-signed via go-redis)
+- [x] go-redis `Options{Password}` se connecte en un round-trip (HELLO AUTH)
+
+**Notes**
+- L'état d'auth est porté par `ConnState.authenticated` ; la garde est un wrapper chaîné sur le `Wrapper` d'instrumentation : `NOAUTH` reste donc vu par les logs/métriques (status `err`).
+- `commands.RequireAuth(registry, password)` est posé AVANT les Register pour que toutes les commandes hors whitelist en bénéficient. Si `password == ""`, la garde est un no-op (mode dev).
+- Rate limiter en mémoire (map keyée par IP, sliding window naïve) — pas de persistance, reset au restart accepté pour la v1.
+- TLS : `resp.BuildTLSConfig` + `resp.Listen` ; le `Listener` créé est passé à `resp.Server.Listener` (champ déjà existant depuis EPIC 02). Pas de hot reload des certs en v1 (restart requis ; à noter dans le runbook EPIC 08).
+- HELLO AUTH valide le password via le même `verifyPassword` que la commande AUTH ; sans `Auth` câblée (tests Meta isolés), HELLO AUTH reste toléré sans validation pour rétrocompat.
 
 ## EPIC 07 — Laravel Integration [ ]
 
