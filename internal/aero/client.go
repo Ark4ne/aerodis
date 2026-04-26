@@ -15,12 +15,15 @@ import (
 // Client expose l'API étroite consommée par les handlers de commandes.
 type Client interface {
 	Get(ctx context.Context, ns, set, key string) (*Record, error)
+	GetHeader(ctx context.Context, ns, set, key string) (*Record, error)
+	GetMulti(ctx context.Context, keys []BatchKey) ([]*Record, error)
 	Put(ctx context.Context, ns, set, key string, value []byte, opts WriteOptions) error
 	Exists(ctx context.Context, ns, set, key string) (bool, error)
 	ExistsMulti(ctx context.Context, keys []BatchKey) ([]bool, error)
 	Delete(ctx context.Context, ns, set, key string) (existed bool, err error)
 	Touch(ctx context.Context, ns, set, key string, ttl time.Duration) error
 	Operate(ctx context.Context, ns, set, key string, ops ...Op) (*Record, error)
+	ScanKeys(ctx context.Context, ns, set string, max int) ([]string, error)
 	Ping(ctx context.Context) error
 	NamespaceObjects(ctx context.Context, ns string) (int64, error)
 	Close() error
@@ -30,12 +33,15 @@ type Client interface {
 // interface pour permettre des doubles de test sans dépendre d'un vrai cluster.
 type nativeClient interface {
 	Get(policy *aerospike.BasePolicy, key *aerospike.Key, binNames ...string) (*aerospike.Record, aerospike.Error)
+	GetHeader(policy *aerospike.BasePolicy, key *aerospike.Key) (*aerospike.Record, aerospike.Error)
+	BatchGet(policy *aerospike.BatchPolicy, keys []*aerospike.Key, binNames ...string) ([]*aerospike.Record, aerospike.Error)
 	Put(policy *aerospike.WritePolicy, key *aerospike.Key, bins aerospike.BinMap) aerospike.Error
 	Exists(policy *aerospike.BasePolicy, key *aerospike.Key) (bool, aerospike.Error)
 	BatchExists(policy *aerospike.BatchPolicy, keys []*aerospike.Key) ([]bool, aerospike.Error)
 	Delete(policy *aerospike.WritePolicy, key *aerospike.Key) (bool, aerospike.Error)
 	Touch(policy *aerospike.WritePolicy, key *aerospike.Key) aerospike.Error
 	Operate(policy *aerospike.WritePolicy, key *aerospike.Key, ops ...*aerospike.Operation) (*aerospike.Record, aerospike.Error)
+	ScanAll(policy *aerospike.ScanPolicy, namespace, setName string, binNames ...string) (*aerospike.Recordset, aerospike.Error)
 	IsConnected() bool
 	Close()
 	GetNodes() []*aerospike.Node
@@ -130,6 +136,9 @@ func wrap(native nativeClient, cfg Config, logger *slog.Logger) *client {
 	write := aerospike.NewWritePolicy(0, 0)
 	write.TotalTimeout = writeTimeout
 	write.MaxRetries = 0 // les écritures ne se retryent pas naïvement (risque de double-write)
+	// SendKey=true : Aerospike stocke le userKey à côté du digest, indispensable
+	// pour SCAN qui doit retourner les clés Redis aux clients (cf. EPIC-05 US-05.9).
+	write.SendKey = true
 
 	info := aerospike.NewInfoPolicy()
 	info.Timeout = 500 * time.Millisecond
@@ -236,6 +245,11 @@ func (c *client) writePolicyFor(ctx context.Context, opts WriteOptions) *aerospi
 		}
 		p.Expiration = uint32(secs)
 	}
+
+	if opts.ExpectGeneration > 0 {
+		p.GenerationPolicy = aerospike.EXPECT_GEN_EQUAL
+		p.Generation = opts.ExpectGeneration
+	}
 	return &p
 }
 
@@ -276,6 +290,124 @@ func (c *client) Put(ctx context.Context, ns, set, key string, value []byte, opt
 	bins := aerospike.BinMap{ValueBin: value}
 	aerr := c.native.Put(c.writePolicyFor(ctx, opts), aKey, bins)
 	return translateError(aerr)
+}
+
+// GetHeader implémente Client : lit la TTL et la génération sans charger la valeur.
+// Utilisé par TTL/PTTL/PERSIST (cf. EPIC-05 US-05.1, US-05.3).
+func (c *client) GetHeader(ctx context.Context, ns, set, key string) (*Record, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	aKey, kerr := aerospike.NewKey(ns, set, key)
+	if kerr != nil {
+		return nil, translateError(kerr)
+	}
+	rec, aerr := c.native.GetHeader(c.readPolicyFor(ctx), aKey)
+	if aerr != nil {
+		return nil, translateError(aerr)
+	}
+	if rec == nil {
+		return nil, ErrKeyNotFound
+	}
+	return &Record{
+		Generation: rec.Generation,
+		Expiration: rec.Expiration,
+	}, nil
+}
+
+// GetMulti implémente Client : lecture batchée pour MGET (EPIC-05 US-05.4).
+// L'ordre de la slice retournée matche celui des keys d'entrée ; les clés
+// absentes apparaissent en nil.
+func (c *client) GetMulti(ctx context.Context, keys []BatchKey) ([]*Record, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if len(keys) == 0 {
+		return nil, nil
+	}
+	aKeys := make([]*aerospike.Key, len(keys))
+	for i, k := range keys {
+		aKey, kerr := aerospike.NewKey(k.Namespace, k.Set, k.Key)
+		if kerr != nil {
+			return nil, translateError(kerr)
+		}
+		aKeys[i] = aKey
+	}
+	policy := aerospike.NewBatchPolicy()
+	policy.TotalTimeout = timeoutFrom(ctx, c.defaultRead)
+
+	records, aerr := c.native.BatchGet(policy, aKeys, ValueBin)
+	if aerr != nil {
+		return nil, translateError(aerr)
+	}
+	out := make([]*Record, len(records))
+	for i, r := range records {
+		if r == nil {
+			continue
+		}
+		converted, err := toRecord(r)
+		if err != nil {
+			// bin "v" absent → on remonte nil pour cette position (clé sans payload).
+			continue
+		}
+		out[i] = converted
+	}
+	return out, nil
+}
+
+// ScanKeys implémente Client : énumère les clés (userKey) du set donné.
+// Utilisé par SCAN (cf. EPIC-05 US-05.9). max borne le nombre de clés
+// renvoyées ; au-delà, on retourne une erreur pour éviter de saturer la
+// mémoire serveur — la stratégie streaming arrivera en v1.1.
+//
+// Exige que les writes utilisent SendKey=true (déjà le cas, cf. wrap()).
+func (c *client) ScanKeys(ctx context.Context, ns, setName string, max int) ([]string, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	policy := aerospike.NewScanPolicy()
+	policy.TotalTimeout = timeoutFrom(ctx, c.defaultRead*4) // les scans peuvent être longs
+	policy.IncludeBinData = false                           // on ne lit pas les valeurs
+
+	rs, aerr := c.native.ScanAll(policy, ns, setName)
+	if aerr != nil {
+		return nil, translateError(aerr)
+	}
+	defer rs.Close()
+
+	// v8 expose Records() comme iter.Seq2[*Record, Error] : on itère jusqu'à
+	// épuisement, en vérifiant ctx à chaque tour.
+	keys := make([]string, 0, 64)
+	for rec, err := range rs.Records() {
+		if cerr := ctx.Err(); cerr != nil {
+			return nil, cerr
+		}
+		if err != nil {
+			return nil, translateError(err)
+		}
+		if rec == nil || rec.Key == nil {
+			continue
+		}
+		user := rec.Key.Value()
+		if user == nil {
+			// Aerospike ne stocke le userKey que si SendKey=true à l'écriture ;
+			// les vieilles données peuvent ne pas l'avoir. On les saute.
+			continue
+		}
+		s, ok := user.GetObject().(string)
+		if !ok {
+			if b, isBytes := user.GetObject().([]byte); isBytes {
+				s = string(b)
+			} else {
+				continue
+			}
+		}
+		keys = append(keys, s)
+		if max > 0 && len(keys) > max {
+			return nil, fmt.Errorf("aero: scan dépasse la limite de %d clés", max)
+		}
+	}
+	return keys, nil
 }
 
 // ExistsMulti implémente Client : vérifie l'existence de plusieurs clés en

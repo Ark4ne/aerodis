@@ -68,6 +68,14 @@ func (r *Registry) SetWrapper(w func(name string, h Handler) Handler) {
 	r.wrap = w
 }
 
+// wrapper expose le wrapper courant pour permettre le chaînage (ex: AUTH guard
+// posé après instrumentation).
+func (r *Registry) wrapper() func(name string, h Handler) Handler {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.wrap
+}
+
 // Has retourne true si la commande est enregistrée (utile en tests).
 func (r *Registry) Has(name string) bool {
 	r.mu.RLock()

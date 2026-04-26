@@ -17,13 +17,14 @@ type ConnState struct {
 	addr        string
 	connectedAt time.Time
 
-	mu      sync.RWMutex
-	name    string
-	libName string
-	libVer  string
-	proto   int
-	noEvict bool
-	lastCmd string
+	mu            sync.RWMutex
+	name          string
+	libName       string
+	libVer        string
+	proto         int
+	noEvict       bool
+	lastCmd       string
+	authenticated bool
 }
 
 // NewConnState crée un nouvel état avec un ID monotone.
@@ -128,6 +129,21 @@ func (s *ConnState) SetLastCmd(c string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.lastCmd = c
+}
+
+// Authenticated indique si la connexion a passé AUTH (EPIC 06). Toujours true
+// quand aucun password n'est configuré côté serveur.
+func (s *ConnState) Authenticated() bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.authenticated
+}
+
+// SetAuthenticated marque la connexion comme authentifiée (ou non).
+func (s *ConnState) SetAuthenticated(v bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.authenticated = v
 }
 
 // Tracker enregistre les connexions actives pour permettre des opérations

@@ -20,18 +20,21 @@ import (
 // de volume simples.
 type Client struct {
 	GetFunc              func(ctx context.Context, ns, set, key string) (*aero.Record, error)
+	GetHeaderFunc        func(ctx context.Context, ns, set, key string) (*aero.Record, error)
+	GetMultiFunc         func(ctx context.Context, keys []aero.BatchKey) ([]*aero.Record, error)
 	PutFunc              func(ctx context.Context, ns, set, key string, value []byte, opts aero.WriteOptions) error
 	ExistsFunc           func(ctx context.Context, ns, set, key string) (bool, error)
 	ExistsMultiFunc      func(ctx context.Context, keys []aero.BatchKey) ([]bool, error)
 	DeleteFunc           func(ctx context.Context, ns, set, key string) (bool, error)
 	TouchFunc            func(ctx context.Context, ns, set, key string, ttl time.Duration) error
 	OperateFunc          func(ctx context.Context, ns, set, key string, ops ...aero.Op) (*aero.Record, error)
+	ScanKeysFunc         func(ctx context.Context, ns, set string, max int) ([]string, error)
 	PingFunc             func(ctx context.Context) error
 	NamespaceObjectsFunc func(ctx context.Context, ns string) (int64, error)
 	CloseFunc            func() error
 
 	Calls struct {
-		Get, Put, Exists, ExistsMulti, Delete, Touch, Operate, Ping, NamespaceObjects, Close int
+		Get, GetHeader, GetMulti, Put, Exists, ExistsMulti, Delete, Touch, Operate, ScanKeys, Ping, NamespaceObjects, Close int
 	}
 }
 
@@ -43,6 +46,15 @@ func New() *Client {
 	return &Client{
 		GetFunc: func(context.Context, string, string, string) (*aero.Record, error) {
 			return nil, aero.ErrKeyNotFound
+		},
+		GetHeaderFunc: func(context.Context, string, string, string) (*aero.Record, error) {
+			return nil, aero.ErrKeyNotFound
+		},
+		GetMultiFunc: func(_ context.Context, keys []aero.BatchKey) ([]*aero.Record, error) {
+			return make([]*aero.Record, len(keys)), nil
+		},
+		ScanKeysFunc: func(context.Context, string, string, int) ([]string, error) {
+			return nil, nil
 		},
 		PutFunc: func(context.Context, string, string, string, []byte, aero.WriteOptions) error {
 			return nil
@@ -76,6 +88,33 @@ func (m *Client) Get(ctx context.Context, ns, set, key string) (*aero.Record, er
 		return nil, errUnexpectedCall
 	}
 	return m.GetFunc(ctx, ns, set, key)
+}
+
+// GetHeader implémente aero.Client.
+func (m *Client) GetHeader(ctx context.Context, ns, set, key string) (*aero.Record, error) {
+	m.Calls.GetHeader++
+	if m.GetHeaderFunc == nil {
+		return nil, errUnexpectedCall
+	}
+	return m.GetHeaderFunc(ctx, ns, set, key)
+}
+
+// GetMulti implémente aero.Client.
+func (m *Client) GetMulti(ctx context.Context, keys []aero.BatchKey) ([]*aero.Record, error) {
+	m.Calls.GetMulti++
+	if m.GetMultiFunc == nil {
+		return nil, errUnexpectedCall
+	}
+	return m.GetMultiFunc(ctx, keys)
+}
+
+// ScanKeys implémente aero.Client.
+func (m *Client) ScanKeys(ctx context.Context, ns, set string, max int) ([]string, error) {
+	m.Calls.ScanKeys++
+	if m.ScanKeysFunc == nil {
+		return nil, errUnexpectedCall
+	}
+	return m.ScanKeysFunc(ctx, ns, set, max)
 }
 
 // Put implémente aero.Client.

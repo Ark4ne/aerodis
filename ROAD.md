@@ -123,12 +123,33 @@ Repo, outillage, conventions, CI.
 - `Stats` (atomic counters) complète les histogrammes Prometheus là où INFO a besoin de valeurs lisibles (`total_connections_received`, `total_commands_processed`, `rejected_connections`).
 - PING est silencieux par défaut côté logs (sinon les sondes healthcheck inondent les logs).
 
-## EPIC 05 — Extended Commands [ ]
+## EPIC 05 — Extended Commands [x]
 
-- [ ] `TTL`, `EXPIRE`, `PERSIST`
-- [ ] `MGET`, `MSET`
-- [ ] `INCR`, `DECR`, `INCRBY`, `DECRBY`
-- [ ] `TYPE`, `SCAN`
+- [x] US-05.1 — `TTL` / `PTTL` via `aero.GetHeader`
+- [x] US-05.2 — `EXPIRE` / `PEXPIRE` / `EXPIREAT` / `PEXPIREAT` (TTL ≤ 0 → DEL)
+- [x] US-05.3 — `PERSIST` (lit le header pour distinguer 0/1)
+- [x] US-05.4 — `MGET` via `aero.GetMulti` (`BatchGet`)
+- [x] US-05.5 — `MSET` parallèle (non atomique entre clés, documenté)
+- [x] US-05.6 — `SETEX` / `PSETEX` / `GETSET` (Operate atomique Get+Put)
+- [x] US-05.7 — `INCR` / `DECR` / `INCRBY` / `DECRBY` (CAS générationnelle, retry max 3, KEEPTTL)
+- [x] US-05.8 — `TYPE` (string / none)
+- [x] US-05.9 — `SCAN` v1 single-shot, glob MATCH côté Aerodis, max 10 000 clés
+- [x] US-05.10 — `GETEX` (Get + Touch), `GETDEL` (Get + Delete séquentiels)
+
+**Definition of Done EPIC**
+- [x] `make test` vert (handlers couverts par mock + table-driven)
+- [x] `make test-integration` vert : tous les nouveaux handlers vérifiés via go-redis sur un vrai Aerospike
+- [x] `make smoke` vert : 29 assertions phpredis, dont TTL/EXPIRE/PERSIST/MGET/MSET/INCR/SCAN
+- [x] CAS atomique vérifié sur `INCR` (retry sur `ErrGenerationMismatch`)
+
+**Notes**
+- `aero.WriteOptions.ExpectGeneration > 0` active `GenerationPolicy = EXPECT_GEN_EQUAL` côté Aerospike. Utilisé exclusivement par INCR/DECR ; renvoie `ErrGenerationMismatch` sur conflit.
+- `WritePolicy.SendKey = true` activé pour TOUS les writes : prérequis pour que `SCAN` puisse retourner les clés Redis (sans ça, Aerospike ne stocke que le digest).
+- Aerospike v8 : `Recordset.Records()` est désormais un `iter.Seq2[*Record, Error]` (au lieu d'un channel). `ScanKeys` itère via `for rec, err := range rs.Records()`.
+- SCAN v1 : single-shot (un appel renvoie tout, curseur 0). Scanne uniquement le **fallback set** (`kv`) du namespace ; le streaming + scan multi-set arrivent en v1.1.
+- INCR/DECR boucle CAS : Get → parse int64 → Put avec génération. Sur `ErrKeyNotFound` après Get, tentative de `OnlyCreate` avec `delta` comme valeur initiale ; race possible relancée dans la boucle. Max 3 tentatives.
+- `GETDEL` non atomique en v1 : Get + Delete séquentiels (Aerospike n'a pas de `DeleteOp` dans `Operate`). Race tolérée (pertinente surtout pour le pattern cache `Cache::pull()`).
+- `KEEPTTL` lors d'un INCR : on conserve la TTL existante de la clé (sinon chaque INCR la réinitialiserait, divergeant de Redis).
 
 ## EPIC 06 — Authentication & Security [ ]
 

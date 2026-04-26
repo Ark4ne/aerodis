@@ -42,6 +42,27 @@ func (d *aeroDecorator) Get(ctx context.Context, ns, set, key string) (*aero.Rec
 	return rec, err
 }
 
+func (d *aeroDecorator) GetHeader(ctx context.Context, ns, set, key string) (*aero.Record, error) {
+	start := time.Now()
+	rec, err := d.inner.GetHeader(ctx, ns, set, key)
+	d.record("get_header", start, err)
+	return rec, err
+}
+
+func (d *aeroDecorator) GetMulti(ctx context.Context, keys []aero.BatchKey) ([]*aero.Record, error) {
+	start := time.Now()
+	out, err := d.inner.GetMulti(ctx, keys)
+	d.record("get_multi", start, err)
+	return out, err
+}
+
+func (d *aeroDecorator) ScanKeys(ctx context.Context, ns, set string, max int) ([]string, error) {
+	start := time.Now()
+	out, err := d.inner.ScanKeys(ctx, ns, set, max)
+	d.record("scan_keys", start, err)
+	return out, err
+}
+
 func (d *aeroDecorator) Put(ctx context.Context, ns, set, key string, value []byte, opts aero.WriteOptions) error {
 	start := time.Now()
 	err := d.inner.Put(ctx, ns, set, key, value, opts)

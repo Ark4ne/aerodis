@@ -31,8 +31,18 @@ func (kv *KV) Register(r *Registry) {
 	r.Register("GET", kv.get)
 	r.Register("SET", kv.set)
 	r.Register("SETNX", kv.setnx)
+	r.Register("SETEX", kv.setex)
+	r.Register("PSETEX", kv.psetex)
+	r.Register("GETSET", kv.getset)
+	r.Register("GETEX", kv.getex)
+	r.Register("GETDEL", kv.getdel)
 	r.Register("EXISTS", kv.exists)
 	r.Register("DEL", kv.del)
+
+	kv.registerTTL(r)
+	kv.registerMulti(r)
+	kv.registerCounters(r)
+	kv.registerScan(r)
 }
 
 // get implémente GET key.
@@ -105,6 +115,189 @@ func (kv *KV) setnx(ctx context.Context, c Conn, args [][]byte) {
 		c.WriteInt(0)
 	default:
 		c.WriteError("ERR " + err.Error())
+	}
+}
+
+// setex implémente le legacy SETEX key seconds value (= SET key value EX seconds).
+func (kv *KV) setex(ctx context.Context, c Conn, args [][]byte) {
+	kv.setexImpl(ctx, c, args, "setex", time.Second)
+}
+
+// psetex implémente le legacy PSETEX key milliseconds value.
+func (kv *KV) psetex(ctx context.Context, c Conn, args [][]byte) {
+	kv.setexImpl(ctx, c, args, "psetex", time.Millisecond)
+}
+
+func (kv *KV) setexImpl(ctx context.Context, c Conn, args [][]byte, name string, unit time.Duration) {
+	if len(args) != 3 {
+		c.WriteError("ERR wrong number of arguments for '" + name + "' command")
+		return
+	}
+	n, err := strconv.ParseInt(string(args[1]), 10, 64)
+	if err != nil || n <= 0 {
+		c.WriteError("ERR invalid expire time in '" + name + "' command")
+		return
+	}
+	ns, set, userKey := kv.Translator.Translate(string(args[0]))
+	werr := kv.Aero.Put(ctx, ns, set, userKey, args[2], aero.WriteOptions{
+		TTL: time.Duration(n) * unit,
+	})
+	if werr != nil {
+		c.WriteError("ERR " + werr.Error())
+		return
+	}
+	c.WriteString("OK")
+}
+
+// getset implémente GETSET key value : Operate atomique avec GetOp + PutOp.
+// Retourne l'ancienne valeur (ou nil si absente) puis pose la nouvelle.
+func (kv *KV) getset(ctx context.Context, c Conn, args [][]byte) {
+	if len(args) != 2 {
+		c.WriteError("ERR wrong number of arguments for 'getset' command")
+		return
+	}
+	ns, set, userKey := kv.Translator.Translate(string(args[0]))
+	rec, err := kv.Aero.Operate(ctx, ns, set, userKey, aero.GetValueOp(), aero.PutBytesOp(args[1]))
+	switch {
+	case err == nil:
+		c.WriteBulk(rec.Value)
+	case errors.Is(err, aero.ErrKeyNotFound):
+		// Clé absente : pas d'ancienne valeur. On crée la nouvelle clé puis
+		// on retourne nil. Pas atomique, mais pas plus risqué que le pattern
+		// SET+GET côté client.
+		if perr := kv.Aero.Put(ctx, ns, set, userKey, args[1], aero.WriteOptions{}); perr != nil {
+			c.WriteError("ERR " + perr.Error())
+			return
+		}
+		c.WriteNull()
+	default:
+		c.WriteError("ERR " + err.Error())
+	}
+}
+
+// getex implémente GETEX key [EX|PX|EXAT|PXAT|PERSIST]. GET + modif TTL atomique
+// quand l'option est posée. Sans option, équivaut à GET.
+func (kv *KV) getex(ctx context.Context, c Conn, args [][]byte) {
+	if len(args) < 1 {
+		c.WriteError("ERR wrong number of arguments for 'getex' command")
+		return
+	}
+	ttl, persist, err := parseGetexOptions(args[1:])
+	if err != nil {
+		c.WriteError(err.Error())
+		return
+	}
+
+	ns, set, userKey := kv.Translator.Translate(string(args[0]))
+
+	// Si aucune modif TTL demandée, simple GET.
+	if !persist && ttl == nil {
+		kv.get(ctx, c, args[:1])
+		return
+	}
+
+	// Lecture de la valeur, puis Touch (atomicité best-effort : Aerospike v8
+	// ne permet pas Get+Touch dans un Operate avec TTL custom car Touch utilise
+	// la TTL du WritePolicy global de l'Operate). On fait donc Get puis Touch
+	// séparés ; en cas de DEL concurrent, le Touch retourne KEY_NOT_FOUND et
+	// on remonte nil — sémantique cohérente avec GETDEL/RACE.
+	rec, gerr := kv.Aero.Get(ctx, ns, set, userKey)
+	if gerr != nil {
+		if errors.Is(gerr, aero.ErrKeyNotFound) {
+			c.WriteNull()
+			return
+		}
+		c.WriteError("ERR " + gerr.Error())
+		return
+	}
+
+	switch {
+	case persist:
+		if terr := kv.Aero.Touch(ctx, ns, set, userKey, 0); terr != nil && !errors.Is(terr, aero.ErrKeyNotFound) {
+			c.WriteError("ERR " + terr.Error())
+			return
+		}
+	case ttl != nil:
+		if terr := kv.Aero.Touch(ctx, ns, set, userKey, *ttl); terr != nil && !errors.Is(terr, aero.ErrKeyNotFound) {
+			c.WriteError("ERR " + terr.Error())
+			return
+		}
+	}
+	c.WriteBulk(rec.Value)
+}
+
+// getdel implémente GETDEL key : GET puis DEL. v1 non atomique (Aerospike n'a
+// pas de "Delete dans Operate"). Race possible si la clé est réécrite entre
+// les deux : on conserve la valeur lue mais la version réécrite reste en place.
+// Acceptable pour un cache ; à durcir en v1.1 si besoin.
+func (kv *KV) getdel(ctx context.Context, c Conn, args [][]byte) {
+	if len(args) != 1 {
+		c.WriteError("ERR wrong number of arguments for 'getdel' command")
+		return
+	}
+	ns, set, userKey := kv.Translator.Translate(string(args[0]))
+	rec, gerr := kv.Aero.Get(ctx, ns, set, userKey)
+	if gerr != nil {
+		if errors.Is(gerr, aero.ErrKeyNotFound) {
+			c.WriteNull()
+			return
+		}
+		c.WriteError("ERR " + gerr.Error())
+		return
+	}
+	if _, derr := kv.Aero.Delete(ctx, ns, set, userKey); derr != nil {
+		c.WriteError("ERR " + derr.Error())
+		return
+	}
+	c.WriteBulk(rec.Value)
+}
+
+// parseGetexOptions parse les options de GETEX. Retourne (ttl, persist, err).
+// ttl != nil → Touch avec cette durée ; persist=true → Touch avec TTLDontExpire.
+func parseGetexOptions(args [][]byte) (*time.Duration, bool, error) {
+	if len(args) == 0 {
+		return nil, false, nil
+	}
+	syntax := errors.New("ERR syntax error")
+	invalid := errors.New("ERR invalid expire time in 'getex' command")
+
+	if len(args) == 1 && strings.EqualFold(string(args[0]), "PERSIST") {
+		return nil, true, nil
+	}
+	if len(args) != 2 {
+		return nil, false, syntax
+	}
+	n, err := strconv.ParseInt(string(args[1]), 10, 64)
+	if err != nil {
+		return nil, false, invalid
+	}
+	switch strings.ToUpper(string(args[0])) {
+	case "EX":
+		if n <= 0 {
+			return nil, false, invalid
+		}
+		d := time.Duration(n) * time.Second
+		return &d, false, nil
+	case "PX":
+		if n <= 0 {
+			return nil, false, invalid
+		}
+		d := time.Duration(n) * time.Millisecond
+		return &d, false, nil
+	case "EXAT":
+		d := time.Until(time.Unix(n, 0))
+		if d <= 0 {
+			return nil, false, invalid
+		}
+		return &d, false, nil
+	case "PXAT":
+		d := time.Until(time.UnixMilli(n))
+		if d <= 0 {
+			return nil, false, invalid
+		}
+		return &d, false, nil
+	default:
+		return nil, false, syntax
 	}
 }
 

@@ -16,6 +16,10 @@ type Meta struct {
 	Mode       string // "standalone"
 	Role       string // "master"
 	Tracker    *Tracker
+	// Auth, optionnel : permet à HELLO AUTH user pwd d'authentifier en un
+	// round-trip (US-06.3). Si nil, HELLO AUTH est toléré sans validation
+	// (comportement v1 pré-EPIC 06).
+	Auth *Auth
 }
 
 // Register branche les handlers Meta sur un Registry.
@@ -70,7 +74,33 @@ func (m *Meta) hello(_ context.Context, c Conn, args [][]byte) {
 				c.WriteError("ERR Syntax error: HELLO AUTH requires a username and password")
 				return
 			}
-			// EPIC 06 fera l'auth réelle ; en v1 on accepte.
+			// US-06.3 : valide l'AUTH côté HELLO. Si aucun Auth n'est câblé
+			// (mode dev), on accepte sans validation (comportement v1 d'origine).
+			password := string(args[i+2])
+			if m.Auth != nil && m.Auth.Password != "" {
+				remote := remoteHost(c.RemoteAddr())
+				if m.Auth.Limiter != nil && m.Auth.Limiter.Blocked(remote) {
+					if m.Auth.Logger != nil {
+						m.Auth.Logger.Warn("auth: rate limit (HELLO)", "remote_addr", c.RemoteAddr())
+					}
+					c.WriteError("ERR too many auth attempts, try again later")
+					return
+				}
+				if !verifyPassword(m.Auth.Password, password) {
+					if m.Auth.Limiter != nil {
+						m.Auth.Limiter.Failure(remote)
+					}
+					if m.Auth.Logger != nil {
+						m.Auth.Logger.Warn("auth: password incorrect (HELLO)", "remote_addr", c.RemoteAddr())
+					}
+					c.WriteError("WRONGPASS invalid username-password pair or user is disabled.")
+					return
+				}
+				if m.Auth.Limiter != nil {
+					m.Auth.Limiter.Success(remote)
+				}
+				state.SetAuthenticated(true)
+			}
 			i += 3
 		case "SETNAME":
 			if i+1 >= len(args) {

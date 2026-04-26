@@ -31,11 +31,11 @@ test: ## Tests unitaires (rapides, < 30s)
 test-integration: ## Tests d'intégration (Docker requis, tag 'integration')
 	$(DEV) go test -tags=integration ./test/integration/...
 
-test-all: test test-integration ## Tous les tests
-
 smoke: ## Smoke test phpredis end-to-end (Docker requis)
 	cd test/smoke && $(DC) up --build --abort-on-container-exit --exit-code-from php
 	cd test/smoke && $(DC) down -v
+
+test-all: test test-integration smoke ## Tous les tests
 
 lint: ## golangci-lint run
 	$(DEV) golangci-lint run

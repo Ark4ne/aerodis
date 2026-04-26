@@ -40,11 +40,16 @@ type Record struct {
 // KeepTTL gagne sur TTL : Aerospike applique alors "TTLDontUpdate", ce qui
 // n'est valide qu'avec OnlyUpdate (la combinaison Redis "SET KEEPTTL" sur une
 // clé absente n'est pas supportée en v1, voir EPIC-03 US-03.4).
+//
+// ExpectGeneration > 0 active une vérification CAS : l'écriture échoue avec
+// ErrGenerationMismatch si la génération côté serveur diffère. Utilisé par
+// INCR/DECR/INCRBY/DECRBY pour garantir l'atomicité (EPIC-05 US-05.7).
 type WriteOptions struct {
-	TTL        time.Duration
-	OnlyCreate bool // équivalent NX : échoue si la clé existe déjà (ErrKeyExists).
-	OnlyUpdate bool // équivalent XX : échoue si la clé n'existe pas (ErrKeyNotFound).
-	KeepTTL    bool // équivalent KEEPTTL : conserve la TTL existante de la clé.
+	TTL              time.Duration
+	OnlyCreate       bool   // équivalent NX : échoue si la clé existe déjà (ErrKeyExists).
+	OnlyUpdate       bool   // équivalent XX : échoue si la clé n'existe pas (ErrKeyNotFound).
+	KeepTTL          bool   // équivalent KEEPTTL : conserve la TTL existante de la clé.
+	ExpectGeneration uint32 // 0 = pas de check ; sinon CAS sur cette génération.
 }
 
 // BatchKey désigne un triplet (namespace, set, userKey) côté Aerospike.
