@@ -4,7 +4,7 @@ Suivi d'avancement des EPICs et User Stories. Les specs détaillées sont dans `
 
 Légende : `[x]` terminé · `[~]` en cours · `[ ]` à faire.
 
-Dernière mise à jour : 2026-04-26.
+Dernière mise à jour : 2026-04-26 (EPIC-07).
 
 ---
 
@@ -171,10 +171,25 @@ Repo, outillage, conventions, CI.
 - TLS : `resp.BuildTLSConfig` + `resp.Listen` ; le `Listener` créé est passé à `resp.Server.Listener` (champ déjà existant depuis EPIC 02). Pas de hot reload des certs en v1 (restart requis ; à noter dans le runbook EPIC 08).
 - HELLO AUTH valide le password via le même `verifyPassword` que la commande AUTH ; sans `Auth` câblée (tests Meta isolés), HELLO AUTH reste toléré sans validation pour rétrocompat.
 
-## EPIC 07 — Laravel Integration [ ]
+## EPIC 07 — Laravel Integration [x]
 
-- [ ] Validation bout-en-bout avec phpredis
-- [ ] Cas d'usage `Cache::put` / `Cache::get`
+- [x] US-07.1 — Docker Compose E2E (`test/e2e/docker-compose.yaml`, target `make e2e`)
+- [x] US-07.2 — Tests `Cache::*` via phpredis (`test/e2e/php/phpredis_cache_test.php`)
+- [x] US-07.3 — Projet Laravel + commande `php artisan aerodis:smoke` (Cache, Session, Lock, RateLimiter)
+- [x] US-07.4 — Test de charge applicatif (`test/load/scenario.php` + README)
+- [x] US-07.5 — Documentation migration (`docs/laravel-migration.md`)
+
+**Definition of Done EPIC**
+- [x] `Cache::put/get/has/forget/many/putMany/pull/increment/decrement/remember` couverts par `aerodis:smoke`
+- [x] `Cache::lock()` (SET NX EX) couvert
+- [x] `Session` driver `redis` exercé via store cloné (simulation 2 requêtes)
+- [x] `RateLimiter::attempt` (5 OK / 6e KO) couvert
+- [x] `make e2e` reproductible (Aerospike + Aerodis + PHP/Laravel via docker-compose)
+
+**Notes**
+- `test/e2e/laravel-app/` est rempli au premier run par `composer create-project laravel/laravel .` ; le repo ne versionne que `.gitkeep` + `.gitignore`. Le patch overlay `test/e2e/php/laravel-patch/` ajoute la commande `aerodis:smoke` (auto-discovery Laravel 11+).
+- Hors scope EPIC-07 : Laravel **Queue** (BRPOP/LPUSH/ZADD non couverts en v1) — garder un Redis natif pour Horizon. Stratégie mixte documentée dans `docs/laravel-migration.md` §5.
+- Le test de charge `scenario.php` est piloté par env (`WORKERS`, `DURATION`, `ID_POOL`) ; sortie inclut p50/p95/p99 latence par commande. Baseline matériel à publier après premier run sur la machine de référence.
 
 ## EPIC 08 — Production Readiness [ ]
 

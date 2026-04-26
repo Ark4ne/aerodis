@@ -1,0 +1,7 @@
+# Le dossier `laravel-app/` est rempli au premier `make e2e` par
+# `composer create-project laravel/laravel .`. On versionne uniquement
+# ce .gitignore + .gitkeep pour que le volume bind soit dispo dès le
+# premier docker compose up.
+*
+!.gitignore
+!.gitkeep

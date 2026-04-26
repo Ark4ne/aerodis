@@ -13,7 +13,7 @@ GOIMPORTS_VERSION     := latest
 
 .DEFAULT_GOAL := help
 
-.PHONY: help setup build test test-integration test-all smoke lint fmt cover run clean tools
+.PHONY: help setup build test test-integration test-all smoke e2e lint fmt cover run clean tools
 
 help: ## Affiche cette aide
 	@awk 'BEGIN {FS = ":.*?## "} /^[a-zA-Z_-]+:.*?## / {printf "  \033[36m%-20s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -35,7 +35,11 @@ smoke: ## Smoke test phpredis end-to-end (Docker requis)
 	cd test/smoke && $(DC) up --build --abort-on-container-exit --exit-code-from php
 	cd test/smoke && $(DC) down -v
 
-test-all: test test-integration smoke ## Tous les tests
+e2e: ## End-to-end Laravel (phpredis + artisan aerodis:smoke)
+	cd test/e2e && $(DC) up --build --abort-on-container-exit --exit-code-from php
+	cd test/e2e && $(DC) down -v
+
+test-all: test test-integration smoke e2e ## Tous les tests
 
 lint: ## golangci-lint run
 	$(DEV) golangci-lint run

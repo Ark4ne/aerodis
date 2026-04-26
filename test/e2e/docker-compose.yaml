@@ -1,0 +1,67 @@
+# Compose end-to-end EPIC-07 : Aerospike + Aerodis + PHP/phpredis + Laravel.
+#
+# Run :  make e2e
+# Cleanup : cd test/e2e && docker compose down -v
+#
+# Le service `php` exécute deux scripts :
+#   1. /tests/phpredis_cache_test.php  (US-07.2 — phpredis bas niveau)
+#   2. cd /app && php artisan aerodis:smoke  (US-07.3 — vraie app Laravel)
+# Si l'un échoue, le container sort != 0 et `--exit-code-from php` propage.
+
+services:
+  aerospike:
+    image: aerospike/aerospike-server:latest
+    entrypoint: ["/usr/bin/asd"]
+    command: ["--foreground", "--config-file", "/aerospike-test.conf"]
+    volumes:
+      - ../aerospike.conf:/aerospike-test.conf:ro
+      - ./logs/aerospike:/var/log/aerospike
+    healthcheck:
+      test: ["CMD", "asinfo", "-v", "build"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+
+  aerodis:
+    build:
+      context: ../..
+      dockerfile: test/smoke/Dockerfile.aerodis
+    depends_on:
+      aerospike:
+        condition: service_healthy
+    environment:
+      AERODIS_AEROSPIKE_HOSTS: "aerospike:3000"
+      AERODIS_AEROSPIKE_NAMESPACE: "reddlx"
+      AERODIS_KEYMAP_STRATEGY: "prefix_split"
+      AERODIS_KEYMAP_FALLBACK_SET: "kv"
+      AERODIS_LOGGING_LEVEL: "info"
+      AERODIS_LOGGING_FORMAT: "text"
+    volumes:
+      - ./logs/aerodis:/var/log/aerodis
+
+  php:
+    build:
+      context: .
+      dockerfile: Dockerfile.php
+    depends_on:
+      aerodis:
+        condition: service_started
+    environment:
+      AERODIS_HOST: "aerodis"
+      AERODIS_PORT: "6379"
+      REDIS_HOST: "aerodis"
+      REDIS_PORT: "6379"
+      REDIS_CLIENT: "phpredis"
+      CACHE_STORE: "redis"
+      SESSION_DRIVER: "redis"
+      APP_KEY: "base64:Zm9vYmFyZm9vYmFyZm9vYmFyZm9vYmFyZm9vYmFyMDA="
+      APP_ENV: "testing"
+      APP_DEBUG: "true"
+      DB_CONNECTION: "sqlite"
+      DB_DATABASE: "/tmp/database.sqlite"
+    volumes:
+      - ./php:/tests:ro
+      - ./laravel-app:/app
+      - ./logs/php:/var/log/php
+    working_dir: /app
+    command: ["/tests/run.sh"]
